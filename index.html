@@ -1,0 +1,703 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Площадь вентиляционного изделия</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef1f3;
+      --panel: #ffffff;
+      --panel-2: #f7f8f8;
+      --text: #17201d;
+      --muted: #66716d;
+      --line: #d5dad7;
+      --accent: #216c5b;
+      --accent-2: #c77828;
+      --danger: #a33b2f;
+      --shadow: 0 18px 48px rgba(19, 32, 27, 0.12);
+      --radius: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      min-height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+      letter-spacing: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+    }
+
+    .app {
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 18px clamp(16px, 3vw, 34px);
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(14px);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border: 2px solid var(--accent);
+      border-radius: 8px;
+      position: relative;
+      flex: 0 0 auto;
+      background: #eef7f4;
+    }
+
+    .brand-mark::before,
+    .brand-mark::after {
+      content: "";
+      position: absolute;
+      inset: 8px;
+      border: 2px solid var(--accent-2);
+      transform: skewX(-18deg);
+    }
+
+    .brand-mark::after {
+      inset: 14px 10px 10px 14px;
+      border-color: #32413c;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(18px, 2.2vw, 26px);
+      line-height: 1.12;
+      font-weight: 720;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.35;
+      max-width: 760px;
+    }
+
+    .total-pill {
+      display: grid;
+      justify-items: end;
+      gap: 2px;
+      padding: 10px 14px;
+      min-width: 150px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel);
+      box-shadow: 0 8px 24px rgba(26, 42, 36, 0.08);
+    }
+
+    .total-pill span {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .total-pill strong {
+      font-size: 22px;
+      line-height: 1;
+      font-weight: 760;
+    }
+
+    .shell {
+      display: grid;
+      grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+      gap: 18px;
+      padding: 18px clamp(16px, 3vw, 34px) 24px;
+      height: calc(100vh - 100px);
+      min-height: 0;
+    }
+
+    .controls,
+    .viewer-panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      min-width: 0;
+    }
+
+    .controls {
+      padding: 18px;
+      display: grid;
+      gap: 18px;
+      align-content: start;
+      min-height: 0;
+      overflow: auto;
+    }
+
+    .field {
+      display: grid;
+      gap: 7px;
+    }
+
+    .field label,
+    .section-label {
+      color: #34413d;
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .select-wrap,
+    .input-wrap {
+      position: relative;
+    }
+
+    select,
+    input[type="number"] {
+      width: 100%;
+      min-height: 42px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 9px 12px;
+      outline: none;
+      transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+    }
+
+    select:focus,
+    input[type="number"]:focus {
+      border-color: var(--accent);
+      background: #fff;
+      box-shadow: 0 0 0 3px rgba(33, 108, 91, 0.14);
+    }
+
+    .param-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    .sketch-block {
+      display: grid;
+      gap: 10px;
+    }
+
+    .sketch-gallery {
+      display: grid;
+      gap: 10px;
+    }
+
+    .sketch-card {
+      display: none;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #fff;
+    }
+
+    .sketch-card img {
+      display: block;
+      width: 100%;
+      max-height: 260px;
+      object-fit: contain;
+      background: #fff;
+    }
+
+    .sketch-caption {
+      padding: 7px 9px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .placeholder {
+      padding: 12px;
+      border: 1px dashed #b9c1bd;
+      border-radius: var(--radius);
+      background: #fbfcfb;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+
+    .unit {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      pointer-events: none;
+      font-size: 13px;
+    }
+
+    .input-wrap input {
+      padding-right: 48px;
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel-2);
+    }
+
+    .switch-row span {
+      font-size: 13px;
+      color: #34413d;
+      font-weight: 650;
+    }
+
+    .switch {
+      width: 46px;
+      height: 26px;
+      border-radius: 999px;
+      border: 1px solid #b8c0bc;
+      background: #dfe4e1;
+      padding: 2px;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+      flex: 0 0 auto;
+    }
+
+    .switch input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .switch i {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.18);
+      transition: transform 160ms ease, background 160ms ease;
+    }
+
+    .switch:has(input:checked) {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .switch:has(input:checked) i {
+      transform: translateX(20px);
+    }
+
+    .button-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .button {
+      min-height: 40px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      padding: 8px 12px;
+      transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+    }
+
+    .button:hover {
+      border-color: #aeb8b4;
+      box-shadow: 0 7px 18px rgba(24, 41, 36, 0.10);
+    }
+
+    .button:active {
+      transform: translateY(1px);
+    }
+
+    .button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .result-box {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .result-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 12px;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .result-row:last-child {
+      border-bottom: 0;
+    }
+
+    .result-row span {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .result-row strong {
+      text-align: right;
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+
+    .status {
+      min-height: 20px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.35;
+    }
+
+    .status.error {
+      color: var(--danger);
+    }
+
+    .viewer-panel {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .viewer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px;
+      border-bottom: 1px solid var(--line);
+      background: #fbfcfb;
+    }
+
+    .toolbar-left,
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .small-button {
+      min-height: 34px;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #fff;
+      cursor: pointer;
+      color: #26322f;
+      white-space: nowrap;
+    }
+
+    .small-button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: #eef7f4;
+    }
+
+    .viewer {
+      position: relative;
+      min-height: 0;
+      background:
+        linear-gradient(180deg, #f9fbfb 0%, #eef2f1 100%);
+    }
+
+    .viewer canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .legend {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      display: grid;
+      gap: 6px;
+      padding: 10px 12px;
+      border: 1px solid rgba(132, 143, 139, 0.45);
+      border-radius: var(--radius);
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(10px);
+      color: #30403b;
+      font-size: 12px;
+      max-width: min(330px, calc(100% - 28px));
+    }
+
+    .legend-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .legend-swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      flex: 0 0 auto;
+    }
+
+    .viewer-footer {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--line);
+      background: #fff;
+    }
+
+    .footer-metric {
+      padding: 13px 14px;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+
+    .footer-metric:last-child {
+      border-right: 0;
+    }
+
+    .footer-metric span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+
+    .footer-metric strong {
+      display: block;
+      font-size: 15px;
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 980px) {
+      .shell {
+        grid-template-columns: 1fr;
+      }
+
+      .controls {
+        align-self: auto;
+      }
+
+      .viewer-panel {
+        min-height: 620px;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .topbar {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      .total-pill {
+        justify-items: start;
+        width: 100%;
+      }
+
+      .brand {
+        align-items: flex-start;
+      }
+
+      .brand-mark {
+        width: 34px;
+        height: 34px;
+      }
+
+      .shell {
+        padding-inline: 12px;
+      }
+
+      .controls {
+        padding: 14px;
+      }
+
+      .button-row,
+      .viewer-footer {
+        grid-template-columns: 1fr;
+      }
+
+      .footer-metric {
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .footer-metric:last-child {
+        border-bottom: 0;
+      }
+
+      .viewer-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      .toolbar-left,
+      .toolbar-right {
+        width: 100%;
+      }
+
+      .small-button {
+        flex: 1 1 auto;
+      }
+
+      .viewer-panel {
+        grid-template-rows: auto minmax(420px, 1fr) auto;
+      }
+
+      .viewer {
+        min-height: 420px;
+      }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.164.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Площадь фасонного вентиляционного изделия</h1>
+          <p>Параметры задаются в миллиметрах, расчетная площадь выводится в квадратных метрах.</p>
+        </div>
+      </div>
+      <div class="total-pill">
+        <span>Расчетная площадь</span>
+        <strong id="topArea">0,000 м²</strong>
+      </div>
+    </header>
+
+    <main class="shell">
+      <aside class="controls">
+        <div class="field">
+          <label for="productType">Изделие</label>
+          <div class="select-wrap">
+            <select id="productType"></select>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label">Параметры</div>
+          <div id="paramGrid" class="param-grid" style="margin-top: 10px;"></div>
+        </div>
+
+        <div class="sketch-block">
+          <div class="section-label">Эскиз</div>
+          <div id="sketchGallery" class="sketch-gallery"></div>
+        </div>
+
+        <div class="switch-row">
+          <span>Считать торцевые поверхности</span>
+          <label class="switch" aria-label="Считать торцевые поверхности">
+            <input id="includeCaps" type="checkbox">
+            <i aria-hidden="true"></i>
+          </label>
+        </div>
+
+        <div class="button-row">
+          <button class="button primary" id="resetDefaults" type="button">Сбросить</button>
+          <button class="button" id="copyResult" type="button">Копировать</button>
+        </div>
+
+        <div class="result-box">
+          <div class="result-row">
+            <span>Площадь</span>
+            <strong id="areaValue">0,000 м²</strong>
+          </div>
+          <div class="result-row">
+            <span>Метод</span>
+            <strong id="formulaValue">-</strong>
+          </div>
+          <div class="result-row">
+            <span>Торцы</span>
+            <strong id="capsValue">не считаются</strong>
+          </div>
+        </div>
+
+        <div id="status" class="status"></div>
+      </aside>
+
+      <section class="viewer-panel" aria-label="3D модель изделия">
+        <div class="viewer-toolbar">
+          <div class="toolbar-left">
+            <button class="small-button active" id="isoView" type="button">Изометрия</button>
+            <button class="small-button" id="frontView" type="button">Спереди</button>
+            <button class="small-button" id="sideView" type="button">Сбоку</button>
+            <button class="small-button" id="topView" type="button">Сверху</button>
+          </div>
+          <div class="toolbar-right">
+            <button class="small-button active" id="toggleEdges" type="button">Ребра</button>
+            <button class="small-button" id="fitView" type="button">Вписать</button>
+          </div>
+        </div>
+
+        <div id="viewer" class="viewer">
+          <div class="legend">
+            <div class="legend-row"><span class="legend-swatch" style="background:#bfc8c5"></span><span>Развертываемая поверхность изделия</span></div>
+            <div class="legend-row"><span class="legend-swatch" style="background:#216c5b"></span><span>Открытые торцы учитываются только при включенном переключателе</span></div>
+          </div>
+        </div>
+
+        <div class="viewer-footer">
+          <div class="footer-metric">
+            <span>Тип</span>
+            <strong id="footerType">-</strong>
+          </div>
+          <div class="footer-metric">
+            <span>Габарит модели</span>
+            <strong id="footerSize">-</strong>
+          </div>
+          <div class="footer-metric">
+            <span>Единицы</span>
+            <strong>мм / м²</strong>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
