@@ -561,7 +561,7 @@ function validate(typeKey, params) {
     function buildRectTransitionElbow(p) {
       const theta = degToRad(p.angle);
       const radius = transitionElbowRadiusBySketch(p.h1, p.h2, p.angle);
-      const geometry = rectTransitionElbowGeometry(p.sizeA, p.sizeA1, p.sizeB, radius, theta, 96);
+      const geometry = rectTransitionElbowGeometry(p.sizeA, p.sizeA1, p.sizeB, radius, theta, 96, 0, p.h1, p.h2);
       const group = new THREE.Group();
       group.add(meshFromGeometry(geometry, materialSurface));
       let areaMm2 = geometryArea(geometry);
@@ -3446,7 +3446,7 @@ function validate(typeKey, params) {
       return { side: indexedGeometry(vertices, indices), caps };
     }
 
-    function rectTransitionElbowGeometry(sizeA, sizeA1, sizeB, radius, theta, steps, centerYOffset = 0) {
+    function rectTransitionElbowGeometry(sizeA, sizeA1, sizeB, radius, theta, steps, centerYOffset = 0, endH1 = null, startH2 = null) {
       const vertices = [];
       const indices = [];
       const halfB = sizeB / 2;
@@ -3476,9 +3476,15 @@ function validate(typeKey, params) {
         const thickness = Math.max(1, sizeA + (sizeA1 - sizeA) * t);
 
         const innerX = safeR * cosU;
-        const innerY = centerYOffset + safeR * sinU;
+        const baseInnerY = centerYOffset + safeR * sinU;
         const outerX = (safeR + thickness) * cosU;
-        const outerY = centerYOffset + (safeR + thickness) * sinU;
+        const baseOuterY = centerYOffset + (safeR + thickness) * sinU;
+
+        const hasSketchHeights = Number.isFinite(endH1) && Number.isFinite(startH2);
+        const targetInnerY = hasSketchHeights ? (startH2 + (endH1 - startH2) * t) : baseInnerY;
+        const yCorrection = targetInnerY - baseInnerY;
+        const innerY = baseInnerY + yCorrection;
+        const outerY = baseOuterY + yCorrection;
 
         innerNegZ.push(pushVertex(innerX, innerY, -halfB));
         innerPosZ.push(pushVertex(innerX, innerY, halfB));
