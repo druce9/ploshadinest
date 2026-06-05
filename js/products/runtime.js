@@ -1,4 +1,5 @@
 ﻿import * as THREE from "three";
+import { Evaluator, Brush, ADDITION, SUBTRACTION } from "three-bvh-csg";
 import { clampInteger, degToRad, formatSize } from "../utils.js";
 
 export function createProductsRuntime(productTypes) {
@@ -69,13 +70,28 @@ function validate(typeKey, params) {
         return "Радиус оси R должен быть больше половины диаметра D.";
       }
 
-      if (typeKey === "rectElbow" && params.radius <= params.width / 2) {
-        return "Радиус оси R должен быть больше половины ширины A.";
+      if (typeKey === "rectElbow") {
+        const execution = Math.round(params.execution || 1);
+        if ((execution !== 1 && execution !== 2) || Math.abs((params.execution || 1) - execution) > 1e-6) {
+          return "Исполнение должно быть 1 или 2.";
+        }
+        if (execution === 1) {
+          const radius = rectElbowRadiusBySketch(params.h1, params.h2, params.innerH, params.angle);
+          if (!Number.isFinite(radius) || radius <= 0) {
+            return "Невозможно вычислить радиус R по H1/H2/H и углу.";
+          }
+        }
       }
-      if (typeKey === "rectTransitionElbow") {
-        const rCalc = transitionElbowRadiusBySketch(params.h1, params.h2, params.angle);
-        if (!Number.isFinite(rCalc) || rCalc <= 0) {
-          return "Невозможно вычислить радиус R по H1/H2 и углу.";
+      if (typeKey === "rectReducerTypes") {
+        const reducerType = Math.round(params.type);
+        if ((reducerType < 1 || reducerType > 4) || Math.abs(params.type - reducerType) > 1e-6) {
+          return "Тип перехода должен быть целым числом от 1 до 4.";
+        }
+      }
+      if (typeKey === "rectToRoundTypes") {
+        const reducerType = Math.round(params.type);
+        if ((reducerType < 1 || reducerType > 4) || Math.abs(params.type - reducerType) > 1e-6) {
+          return "Тип перехода должен быть целым числом от 1 до 4.";
         }
       }
 
@@ -176,14 +192,6 @@ function validate(typeKey, params) {
         }
       }
 
-      if (typeKey === "roundOffsetAssembly" && params.radius <= params.diameter / 2) {
-        return "Радиус отвода должен быть больше половины диаметра.";
-      }
-
-      if (typeKey === "rectOffsetAssembly" && params.radius <= params.width / 2) {
-        return "Радиус отвода должен быть больше половины ширины.";
-      }
-
       if (typeKey === "rectCollarPlateTakeoff") {
         const minDiameter = params.widthA + 2 * params.padA1;
         if (params.diameterD < minDiameter) {
@@ -238,8 +246,8 @@ function validate(typeKey, params) {
           return buildRoundSkewElbow(p);
         case "rectElbow":
           return buildRectElbow(p, includeCaps);
-        case "rectTransitionElbow":
-          return buildRectTransitionElbow(p);
+        case "rectSkewElbow":
+          return buildRectSkewElbow(p, includeCaps);
         case "roundReducer":
           return buildRoundReducer(p, includeCaps);
         case "roundEccentricReducer":
@@ -248,10 +256,14 @@ function validate(typeKey, params) {
           return buildRectReducer(p, includeCaps);
         case "rectOffsetReducer":
           return buildRectOffsetReducer(p, includeCaps);
+        case "rectReducerTypes":
+          return buildRectReducerTypes(p, includeCaps);
         case "roundRect":
           return buildRoundRectTransition(p, includeCaps);
         case "roundRectOffset":
           return buildRoundRectOffsetTransition(p, includeCaps);
+        case "rectToRoundTypes":
+          return buildRectToRoundTypes(p, includeCaps);
         case "sandwichRoundDuct":
           return buildSandwichRoundDuct(p, includeCaps);
         case "sandwichRectDuct":
@@ -312,6 +324,16 @@ function validate(typeKey, params) {
           return buildRectHoodZvp2(p, includeCaps);
         case "rectHoodTakeoffs":
           return buildRectHoodTakeoffs(p, includeCaps);
+        case "roundCross":
+          return buildRoundCross(p, includeCaps);
+        case "roundSimpleTee":
+          return buildRoundSimpleTee(p, includeCaps);
+        case "roundObliqueTee":
+          return buildRoundObliqueTee(p, includeCaps);
+        case "roundTransitionTee":
+          return buildRoundTransitionTee(p, includeCaps);
+        case "roundRectCenterTee":
+          return buildRoundRectCenterTee(p, includeCaps);
         case "roundTee":
           return buildRoundTee(p, includeCaps);
         case "rectTee":
@@ -333,38 +355,64 @@ function validate(typeKey, params) {
       const radius = p.portDiameter / 2;
       const group = new THREE.Group();
 
-      const body = adapterBodyGeometry(p.width, p.depth, p.height);
+      const portCenters = [];
+      for (let i = 0; i < portCount; i += 1) {
+        const offset = (i - (portCount - 1) / 2) * p.spacing;
+        portCenters.push({ x: p.offsetX + offset, secondary: p.offsetY });
+      }
+
+      const body = adapterBodyGeometry(p.width, p.depth, p.height, portSide === 1 ? "top" : "zPos");
       group.add(meshFromGeometry(body, materialSurface));
+      if (portSide === 1) {
+        group.add(meshFromGeometry(
+          horizontalRectFaceWithRoundHolesGeometry(
+            p.width,
+            p.depth,
+            p.height / 2,
+            portCenters.map((center) => ({ x: center.x, z: center.secondary, radius }))
+          ),
+          materialSurface
+        ));
+      } else {
+        group.add(meshFromGeometry(
+          verticalRectFaceWithRoundHolesGeometry(
+            p.width,
+            p.height,
+            p.depth / 2,
+            portCenters.map((center) => ({ x: center.x, y: center.secondary, radius }))
+          ),
+          materialSurface
+        ));
+      }
 
       const portArea = Math.PI * p.portDiameter * p.portLength;
       const holeArea = Math.PI * radius * radius;
       const bodyArea = p.width * p.depth + 2 * (p.width * p.height + p.depth * p.height);
       let areaMm2 = bodyArea - portCount * holeArea + portCount * portArea;
 
-      for (let i = 0; i < portCount; i += 1) {
-        const offset = (i - (portCount - 1) / 2) * p.spacing;
+      portCenters.forEach((center) => {
         const cylinder = new THREE.CylinderGeometry(radius, radius, p.portLength, 64, 1, true);
 
         if (portSide === 1) {
-          cylinder.translate(p.offsetX + offset, p.height / 2 + p.portLength / 2, p.offsetY);
+          cylinder.translate(center.x, p.height / 2 + p.portLength / 2, center.secondary);
         } else {
           cylinder.rotateX(Math.PI / 2);
-          cylinder.translate(p.offsetX + offset, p.offsetY, p.depth / 2 + p.portLength / 2);
+          cylinder.translate(center.x, center.secondary, p.depth / 2 + p.portLength / 2);
         }
 
         group.add(meshFromGeometry(cylinder, materialSurface));
-        group.add(makeAdapterHoleMarker(radius, portSide, p.offsetX + offset, p.offsetY, p));
+        group.add(makeAdapterHoleMarker(radius, portSide, center.x, center.secondary, p));
 
         if (includeCaps) {
           if (portSide === 1) {
-            group.add(meshFromGeometry(horizontalCircleCapGeometry(radius, p.height / 2 + p.portLength, p.offsetX + offset, p.offsetY, 64, 1), materialCaps));
+            group.add(meshFromGeometry(horizontalCircleCapGeometry(radius, p.height / 2 + p.portLength, center.x, center.secondary, 64, 1), materialCaps));
           } else {
-            const cap = circleCapGeometry(radius, p.depth / 2 + p.portLength, 1, 64, p.offsetX + offset, p.offsetY);
+            const cap = circleCapGeometry(radius, p.depth / 2 + p.portLength, 1, 64, center.x, center.secondary);
             group.add(meshFromGeometry(cap, materialCaps));
           }
           areaMm2 += holeArea;
         }
-      }
+      });
 
       return finishProduct(group, areaMm2);
     }
@@ -400,7 +448,7 @@ function validate(typeKey, params) {
       return meshFromGeometry(indexedGeometry(vertices, indices), materialMarker);
     }
 
-    function adapterBodyGeometry(width, depth, height) {
+    function adapterBodyGeometry(width, depth, height, omitFace = "") {
       const w = width / 2;
       const d = depth / 2;
       const h = height / 2;
@@ -414,14 +462,86 @@ function validate(typeKey, params) {
          w,  h,  d,
         -w,  h,  d
       ];
-      const indices = [
-        4, 5, 6, 4, 6, 7,
-        0, 5, 4, 0, 1, 5,
-        1, 6, 5, 1, 2, 6,
-        2, 7, 6, 2, 3, 7,
-        3, 4, 7, 3, 0, 4
-      ];
+      const faces = {
+        top: [4, 5, 6, 4, 6, 7],
+        zNeg: [0, 5, 4, 0, 1, 5],
+        xPos: [1, 6, 5, 1, 2, 6],
+        zPos: [2, 7, 6, 2, 3, 7],
+        xNeg: [3, 4, 7, 3, 0, 4]
+      };
+      const indices = [];
+      Object.entries(faces).forEach(([face, faceIndices]) => {
+        if (face !== omitFace) indices.push(...faceIndices);
+      });
       return indexedGeometry(vertices, indices);
+    }
+
+    function rectFaceShape(width, depth) {
+      const w = width / 2;
+      const d = depth / 2;
+      const shape = new THREE.Shape();
+      shape.moveTo(-w, -d);
+      shape.lineTo(w, -d);
+      shape.lineTo(w, d);
+      shape.lineTo(-w, d);
+      shape.lineTo(-w, -d);
+      return shape;
+    }
+
+    function addRoundHole(shape, x, y, radius, segments = 96) {
+      const hole = new THREE.Path();
+      for (let i = 0; i <= segments; i += 1) {
+        const angle = Math.PI * 2 * (1 - i / segments);
+        const hx = x + Math.cos(angle) * radius;
+        const hy = y + Math.sin(angle) * radius;
+        if (i === 0) {
+          hole.moveTo(hx, hy);
+        } else {
+          hole.lineTo(hx, hy);
+        }
+      }
+      shape.holes.push(hole);
+    }
+
+    function addRectHole(shape, x, y, width, depth) {
+      const w = width / 2;
+      const d = depth / 2;
+      const hole = new THREE.Path();
+      hole.moveTo(x - w, y - d);
+      hole.lineTo(x - w, y + d);
+      hole.lineTo(x + w, y + d);
+      hole.lineTo(x + w, y - d);
+      hole.lineTo(x - w, y - d);
+      shape.holes.push(hole);
+    }
+
+    function mapShapeGeometry(geometry, mapper) {
+      const position = geometry.getAttribute("position");
+      for (let i = 0; i < position.count; i += 1) {
+        const mapped = mapper(position.getX(i), position.getY(i));
+        position.setXYZ(i, mapped[0], mapped[1], mapped[2]);
+      }
+      position.needsUpdate = true;
+      geometry.computeVertexNormals();
+      return geometry;
+    }
+
+    function horizontalRectFaceWithRoundHolesGeometry(width, depth, y, holes) {
+      const shape = rectFaceShape(width, depth);
+      holes.forEach((hole) => addRoundHole(shape, hole.x, hole.z, hole.radius));
+      return mapShapeGeometry(new THREE.ShapeGeometry(shape, 24), (x, z) => [x, y, z]);
+    }
+
+    function horizontalRectFaceWithRectHoleGeometry(width, depth, y, hole) {
+      const shape = rectFaceShape(width, depth);
+      addRectHole(shape, hole.x, hole.z, hole.width, hole.depth);
+      return mapShapeGeometry(new THREE.ShapeGeometry(shape, 24), (x, z) => [x, y, z]);
+    }
+
+    function verticalRectFaceWithRoundHolesGeometry(width, height, z, holes) {
+      const shape = rectFaceShape(width, height);
+      holes.forEach((hole) => addRoundHole(shape, hole.x, hole.y, hole.radius));
+      return mapShapeGeometry(new THREE.ShapeGeometry(shape, 24), (x, y) => [x, y, z]);
     }
 
     function buildRoundDuct(p, includeCaps) {
@@ -459,8 +579,9 @@ function validate(typeKey, params) {
       const group = new THREE.Group();
       const gap = Math.max(Math.min(p.widthA, p.heightB) * 0.08, 20);
       const halfDepth = 1;
-      const leftHalf = rectLHalfGeometry(p.widthA, halfDepth, p.lengthL);
-      const rightHalf = rectLHalfGeometry(p.widthA, halfDepth, p.lengthL);
+      const sideB = p.heightB + gap + halfDepth;
+      const leftHalf = rectLHalfGeometry(p.widthA, halfDepth, p.lengthL, sideB);
+      const rightHalf = rectLHalfGeometry(p.widthA, halfDepth, p.lengthL, sideB);
       leftHalf.translate(0, -p.heightB / 2 - gap / 2, 0);
       rightHalf.rotateZ(Math.PI);
       rightHalf.translate(0, p.heightB / 2 + gap / 2, 0);
@@ -474,7 +595,6 @@ function validate(typeKey, params) {
     function buildRectDuctTakeoffParametric(p) {
       const shape = clampInteger(p.takeoffShape, 1, 2);
       const group = new THREE.Group();
-      group.add(meshFromGeometry(rectTubeGeometry(p.mainWidthB, p.mainHeightA, p.mainLengthL), materialSurface));
 
       const baseArea = 2 * (p.mainHeightA + p.mainWidthB) * p.mainLengthL;
       const takeoffWidthOnB = shape === 1 ? p.roundDiameterD : p.rectHeightB1;
@@ -483,6 +603,24 @@ function validate(typeKey, params) {
       const z = p.mainLengthL / 2 - p.offsetA2 - takeoffLengthOnL / 2;
       let holeArea;
       let takeoffArea;
+
+      group.add(meshFromGeometry(rectTubeWithoutTopGeometry(p.mainWidthB, p.mainHeightA, p.mainLengthL), materialSurface));
+      group.add(meshFromGeometry(
+        shape === 1
+          ? horizontalRectFaceWithRoundHolesGeometry(
+            p.mainWidthB,
+            p.mainLengthL,
+            p.mainHeightA / 2,
+            [{ x, z, radius: p.roundDiameterD / 2 }]
+          )
+          : horizontalRectFaceWithRectHoleGeometry(
+            p.mainWidthB,
+            p.mainLengthL,
+            p.mainHeightA / 2,
+            { x, z, width: p.rectHeightB1, depth: p.rectWidthA1 }
+          ),
+        materialSurface
+      ));
 
       if (shape === 1) {
         const radius = p.roundDiameterD / 2;
@@ -549,32 +687,156 @@ function validate(typeKey, params) {
 
     function buildRectElbow(p, includeCaps) {
       const theta = degToRad(p.angle);
+      const execution = clampInteger(p.execution || 1, 1, 2);
       const group = new THREE.Group();
-      const surface = rectElbowGeometry(p.width, p.height, p.radius, theta, 96, includeCaps);
-      group.add(meshFromGeometry(surface.side, materialSurface));
-      surface.caps.forEach((cap) => group.add(meshFromGeometry(cap, materialCaps)));
+      const inletExtension = Math.max(0, p.shelfL || 0);
+      const outletExtension = Math.max(0, p.innerH || 0);
+      const innerRadius = rectElbowRadiusBySketch(p.h1, p.h2, p.innerH, p.angle);
+      const axisRadius = innerRadius + p.width / 2;
+      const surface = execution === 2
+        ? rectElbowShelfGeometry(p.width, p.height, Math.max(0, p.h1), Math.max(0, p.h2), theta, 96, includeCaps)
+        : rectElbowUnifiedGeometry(p.width, p.height, innerRadius, theta, 96, includeCaps, inletExtension, outletExtension);
+      const shellMesh = meshFromGeometry(surface.side, materialSurface);
+      const capMeshes = surface.caps.map((cap) => meshFromGeometry(cap, materialCaps));
+      if (execution === 2) {
+        shellMesh.rotation.z = -Math.PI / 2;
+        capMeshes.forEach((mesh) => { mesh.rotation.z = -Math.PI / 2; });
+      }
+      group.add(shellMesh);
+      capMeshes.forEach((mesh) => group.add(mesh));
 
-      const areaMm2 = 2 * (p.width + p.height) * p.radius * theta + (includeCaps ? 2 * p.width * p.height : 0);
+      const areaMm2 = execution === 2
+        ? geometryArea(surface.side) + surface.caps.reduce((sum, cap) => sum + geometryArea(cap), 0)
+        : 2 * (p.width + p.height) * (axisRadius * theta + inletExtension + outletExtension)
+          + (includeCaps ? 2 * p.width * p.height : 0);
       return finishProduct(group, areaMm2);
     }
 
-    function buildRectTransitionElbow(p) {
-      const theta = degToRad(p.angle);
-      const radius = transitionElbowRadiusBySketch(p.h1, p.h2, p.angle);
-      const geometry = rectTransitionElbowGeometry(p.sizeA, p.sizeA1, p.sizeB, radius, theta, 96);
+    function buildRectSkewElbow(p, includeCaps) {
       const group = new THREE.Group();
-      group.add(meshFromGeometry(geometry, materialSurface));
-      let areaMm2 = geometryArea(geometry);
+      const width = Math.max(1, p.width);
+      const depth = Math.max(1, p.height);
+      const innerRadius = Math.max(0, p.radius);
+      const bottomStraight = Math.max(0, p.h);
+      const topStraight = Math.max(0, p.l);
+      const bendAngle = degToRad(Math.max(1, Math.min(179, p.angle1)));
+      const cutAngle = degToRad(Math.max(1, Math.min(89.999, p.angle2)));
+      const pIn = [];
+      const pOut = [];
 
-      if (clampInteger(p.execution, 1, 2) === 2) {
-        const shelves = rectTransitionElbowInternalShelvesGeometry(radius, p.sizeB, p.innerH, p.shelfL);
-        group.add(meshFromGeometry(shelves, materialSurface));
-        areaMm2 += geometryArea(shelves);
+      pIn.push(new THREE.Vector2(innerRadius, -bottomStraight));
+      pOut.push(new THREE.Vector2(innerRadius + width, -bottomStraight));
+
+      if (bottomStraight > 0) {
+        pIn.push(new THREE.Vector2(innerRadius, 0));
+        pOut.push(new THREE.Vector2(innerRadius + width, 0));
       }
 
-      group.rotateY(Math.PI / 2);
+      const arcSteps = Math.max(12, Math.floor(THREE.MathUtils.radToDeg(bendAngle) / 3));
+      for (let i = 1; i <= arcSteps; i += 1) {
+        const theta = bendAngle * i / arcSteps;
+        pIn.push(new THREE.Vector2(innerRadius * Math.cos(theta), innerRadius * Math.sin(theta)));
+        pOut.push(new THREE.Vector2((innerRadius + width) * Math.cos(theta), (innerRadius + width) * Math.sin(theta)));
+      }
+
+      const tangent = new THREE.Vector2(-Math.sin(bendAngle), Math.cos(bendAngle));
+      const arcEndIn = pIn[pIn.length - 1];
+      const arcEndOut = pOut[pOut.length - 1];
+      const topEndIn = arcEndIn.clone().addScaledVector(tangent, topStraight);
+      const topEndOut = arcEndOut.clone().addScaledVector(tangent, topStraight);
+
+      if (topStraight > 0) {
+        pIn.push(topEndIn);
+        pOut.push(topEndOut);
+      }
+
+      if (p.angle2 < 90) {
+        const cutDistance = width / Math.tan(cutAngle);
+        pIn.push(topEndIn.clone());
+        pOut.push(topEndOut.clone().addScaledVector(tangent, cutDistance));
+      }
+
+      const sections = pIn.map((inner, index) => ({
+        innerX: inner.x,
+        innerY: inner.y,
+        outerX: pOut[index].x,
+        outerY: pOut[index].y
+      }));
+      const vertices = [];
+      const indices = [];
+      const halfDepth = depth / 2;
+      sections.forEach((section) => {
+        vertices.push(
+          section.innerX, section.innerY, -halfDepth,
+          section.outerX, section.outerY, -halfDepth,
+          section.outerX, section.outerY, halfDepth,
+          section.innerX, section.innerY, halfDepth
+        );
+      });
+
+      for (let i = 0; i < sections.length - 1; i += 1) {
+        const curr = i * 4;
+        const next = (i + 1) * 4;
+        const P0 = curr + 0, P1 = curr + 1, P2 = curr + 2, P3 = curr + 3;
+        const N0 = next + 0, N1 = next + 1, N2 = next + 2, N3 = next + 3;
+
+        indices.push(P0, N0, P1, N0, N1, P1);
+        indices.push(P3, P2, N3, N3, P2, N2);
+        indices.push(P1, N1, P2, N1, N2, P2);
+
+        const dx = sections[i + 1].innerX - sections[i].innerX;
+        const dy = sections[i + 1].innerY - sections[i].innerY;
+        if (dx * dx + dy * dy > 1e-8) {
+          indices.push(P0, P3, N0, N0, P3, N3);
+        }
+      }
+
+      const sideMeshGeometry = indexedGeometry(vertices, indices);
+      group.add(meshFromGeometry(sideMeshGeometry, materialSurface));
+
+      let areaMm2 = geometryArea(sideMeshGeometry);
+
+      if (includeCaps) {
+        const cap1 = rectElbowUnifiedSectionCapGeometry(sections[0], depth, -1);
+        const cap2 = rectElbowUnifiedSectionCapGeometry(sections[sections.length - 1], depth, 1);
+        group.add(meshFromGeometry(cap1, materialCaps));
+        group.add(meshFromGeometry(cap2, materialCaps));
+        areaMm2 += geometryArea(cap1) + geometryArea(cap2);
+      }
+
       return finishProduct(group, areaMm2);
     }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     function buildRoundSkewElbow(p) {
       const r = p.diameter / 2;
@@ -611,26 +873,126 @@ function validate(typeKey, params) {
     function buildRoundReducer(p, includeCaps) {
       const r1 = p.diameter1 / 2;
       const r2 = p.diameter2 / 2;
-      const geometry = new THREE.CylinderGeometry(r2, r1, p.length, 96, 1, true);
-      geometry.rotateX(Math.PI / 2);
-      const group = groupWith(meshFromGeometry(geometry, materialSurface));
-      if (includeCaps) {
-        group.add(meshFromGeometry(circleCapGeometry(r1, -p.length / 2, -1, 96), materialCaps));
-        group.add(meshFromGeometry(circleCapGeometry(r2, p.length / 2, 1, 96), materialCaps));
+      const straightA = Math.max(0, p.straightA || 0);
+      const straightA1 = Math.max(0, p.straightA1 || 0);
+      const beadThickness = 4;
+      const group = new THREE.Group();
+
+      if (straightA > 0) {
+        const left = new THREE.CylinderGeometry(r1, r1, straightA, 96, 1, true);
+        left.rotateZ(-Math.PI / 2);
+        left.translate(straightA / 2, 0, 0);
+        group.add(meshFromGeometry(left, materialSurface));
       }
+
+      const bead1 = new THREE.TorusGeometry(r1, beadThickness, 16, 96);
+      bead1.rotateY(Math.PI / 2);
+      bead1.translate(straightA, 0, 0);
+      group.add(meshFromGeometry(bead1, materialSurface));
+
+      const geometry = new THREE.CylinderGeometry(r2, r1, p.length, 96, 1, true);
+      geometry.rotateZ(-Math.PI / 2);
+      geometry.translate(straightA + p.length / 2, 0, 0);
+      group.add(meshFromGeometry(geometry, materialSurface));
+
+      const bead2 = new THREE.TorusGeometry(r2, beadThickness, 16, 96);
+      bead2.rotateY(Math.PI / 2);
+      bead2.translate(straightA + p.length, 0, 0);
+      group.add(meshFromGeometry(bead2, materialSurface));
+
+      if (straightA1 > 0) {
+        const right = new THREE.CylinderGeometry(r2, r2, straightA1, 96, 1, true);
+        right.rotateZ(-Math.PI / 2);
+        right.translate(straightA + p.length + straightA1 / 2, 0, 0);
+        group.add(meshFromGeometry(right, materialSurface));
+      }
+
+      if (includeCaps) {
+        group.add(meshFromGeometry(orientedCircleCapGeometry(r1, new THREE.Vector3(0, 0, 0), new THREE.Vector3(-1, 0, 0), 96), materialCaps));
+        group.add(meshFromGeometry(orientedCircleCapGeometry(r2, new THREE.Vector3(straightA + p.length + straightA1, 0, 0), new THREE.Vector3(1, 0, 0), 96), materialCaps));
+      }
+
       const slant = Math.hypot(r1 - r2, p.length);
-      const areaMm2 = Math.PI * (r1 + r2) * slant + (includeCaps ? Math.PI * r1 * r1 + Math.PI * r2 * r2 : 0);
+      const beadArea = 4 * Math.PI * Math.PI * beadThickness * (r1 + r2);
+      const areaMm2 = Math.PI * (r1 + r2) * slant
+        + 2 * Math.PI * r1 * straightA
+        + 2 * Math.PI * r2 * straightA1
+        + beadArea
+        + (includeCaps ? Math.PI * r1 * r1 + Math.PI * r2 * r2 : 0);
       return finishProduct(group, areaMm2);
     }
 
     function buildRoundEccentricReducer(p, includeCaps) {
       const r1 = p.diameter1 / 2;
       const r2 = p.diameter2 / 2;
-      const result = roundTransitionGeometry(r1, r2, p.length, p.offsetX, p.offsetY, 128, includeCaps);
+      const straightA = Math.max(0, p.straightA || 0);
+      const straightA1 = Math.max(0, p.straightA1 || 0);
+      const offsetY = r1 - r2;
+      const beadThickness = 4;
+      const segments = 96;
       const group = new THREE.Group();
-      group.add(meshFromGeometry(result.side, materialSurface));
-      result.caps.forEach((cap) => group.add(meshFromGeometry(cap, materialCaps)));
-      return finishProduct(group, result.areaMm2);
+      let areaMm2 = 0;
+
+      const addSurface = (geometry) => {
+        areaMm2 += geometryArea(geometry);
+        group.add(meshFromGeometry(geometry, materialSurface));
+      };
+      const addCap = (geometry) => {
+        areaMm2 += geometryArea(geometry);
+        group.add(meshFromGeometry(geometry, materialCaps));
+      };
+
+      const sectionGeometry = (startRadius, endRadius, length, endOffsetY) => {
+        const vertices = [];
+        const indices = [];
+        for (let i = 0; i < segments; i += 1) {
+          const theta = i / segments * Math.PI * 2;
+          vertices.push(0, startRadius * Math.cos(theta), startRadius * Math.sin(theta));
+        }
+        for (let i = 0; i < segments; i += 1) {
+          const theta = i / segments * Math.PI * 2;
+          vertices.push(length, endOffsetY + endRadius * Math.cos(theta), endRadius * Math.sin(theta));
+        }
+        for (let i = 0; i < segments; i += 1) {
+          const a = i;
+          const b = (i + 1) % segments;
+          const c = a + segments;
+          const d = b + segments;
+          indices.push(a, b, d, a, d, c);
+        }
+        return indexedGeometry(vertices, indices);
+      };
+
+      if (straightA > 0) {
+        addSurface(sectionGeometry(r1, r1, straightA, 0));
+      }
+
+      const bead1 = new THREE.TorusGeometry(r1, beadThickness, 16, segments);
+      bead1.rotateY(Math.PI / 2);
+      bead1.translate(straightA, 0, 0);
+      addSurface(bead1);
+
+      const cone = sectionGeometry(r1, r2, p.length, offsetY);
+      cone.translate(straightA, 0, 0);
+      addSurface(cone);
+
+      const bead2 = new THREE.TorusGeometry(r2, beadThickness, 16, segments);
+      bead2.rotateY(Math.PI / 2);
+      bead2.translate(straightA + p.length, offsetY, 0);
+      addSurface(bead2);
+
+      if (straightA1 > 0) {
+        const outlet = sectionGeometry(r2, r2, straightA1, 0);
+        outlet.translate(straightA + p.length, offsetY, 0);
+        addSurface(outlet);
+      }
+
+      if (includeCaps) {
+        addCap(orientedCircleCapGeometry(r1, new THREE.Vector3(0, 0, 0), new THREE.Vector3(-1, 0, 0), segments));
+        addCap(orientedCircleCapGeometry(r2, new THREE.Vector3(straightA + p.length + straightA1, offsetY, 0), new THREE.Vector3(1, 0, 0), segments));
+      }
+
+      return finishProduct(group, areaMm2);
     }
 
     function buildRectReducer(p, includeCaps) {
@@ -649,14 +1011,89 @@ function validate(typeKey, params) {
 
     function buildRectOffsetReducer(p, includeCaps) {
       const group = new THREE.Group();
-      const geometry = rectTransitionGeometry(p.width1, p.height1, p.width2, p.height2, p.length, p.offsetX, p.offsetY);
-      group.add(meshFromGeometry(geometry, materialSurface));
+      const widthIn = Math.max(1, p.width1);
+      const heightIn = Math.max(1, p.height1);
+      const widthOut = Math.max(1, p.width2);
+      const heightOut = Math.max(1, p.height2);
+      const totalLength = Math.max(1, p.length);
+      const straightIn = Math.max(0, p.straightH || 0);
+      const straightOut = Math.max(0, p.straightH1 || 0);
+      const transformLength = Math.max(1, totalLength - straightIn - straightOut);
+      const rawOffsetA2 = Number(p.offsetA2);
+      const rawOffsetB2 = Number(p.offsetB2);
+      const fallbackOffsetA2 = Number(p.offsetY);
+      const fallbackOffsetB2 = Number(p.offsetX);
+      const offsetA2 = Number.isFinite(rawOffsetA2) ? rawOffsetA2 : (Number.isFinite(fallbackOffsetA2) ? fallbackOffsetA2 : 0);
+      const offsetB2 = Number.isFinite(rawOffsetB2) ? rawOffsetB2 : (Number.isFinite(fallbackOffsetB2) ? fallbackOffsetB2 : 0);
 
-      let areaMm2 = geometryArea(geometry);
+      const inputProfile = rectOffsetReducerProfile(heightIn, widthIn, 0, 0);
+      const outputProfile = rectOffsetReducerProfile(heightOut, widthOut, offsetA2, offsetB2);
+      const rings = [{ x: 0, profile: inputProfile }];
+      let currentX = 0;
+      if (straightIn > 0) {
+        currentX += straightIn;
+        rings.push({ x: currentX, profile: inputProfile });
+      }
+      currentX += transformLength;
+      rings.push({ x: currentX, profile: outputProfile });
+      if (straightOut > 0) {
+        currentX += straightOut;
+        rings.push({ x: currentX, profile: outputProfile });
+      }
+
+      const shell = rectOffsetReducerShellGeometry(rings);
+      group.add(meshFromGeometry(shell, materialSurface));
+
+      let areaMm2 = geometryArea(shell);
       if (includeCaps) {
-        group.add(meshFromGeometry(rectCapGeometry(p.width1, p.height1, -p.length / 2, -1), materialCaps));
-        group.add(meshFromGeometry(rectCapGeometry(p.width2, p.height2, p.length / 2, 1, p.offsetX, p.offsetY), materialCaps));
-        areaMm2 += p.width1 * p.height1 + p.width2 * p.height2;
+        const inletCap = rectReducerTypeCapGeometry(0, inputProfile, -1);
+        const outletCap = rectReducerTypeCapGeometry(currentX, outputProfile, 1);
+        group.add(meshFromGeometry(inletCap, materialCaps));
+        group.add(meshFromGeometry(outletCap, materialCaps));
+        areaMm2 += geometryArea(inletCap) + geometryArea(outletCap);
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
+    function buildRectReducerTypes(p, includeCaps) {
+      const group = new THREE.Group();
+      const type = clampInteger(p.type || 1, 1, 4);
+      const widthIn = Math.max(1, p.width1);
+      const heightIn = Math.max(1, p.height1);
+      const widthOut = Math.max(1, p.width2);
+      const heightOut = Math.max(1, p.height2);
+      const straightIn = Math.max(0, p.straightH || 0);
+      const straightOut = Math.max(0, p.straightH1 || 0);
+      const transitionLength = Math.max(1, p.length - straightIn - straightOut);
+      const inletProfile = rectReducerTypeInletProfile(heightIn, widthIn);
+      const outletProfile = rectReducerTypeOutletProfile(type, heightIn, widthIn, heightOut, widthOut);
+      const pieces = [];
+      let currentX = 0;
+
+      if (straightIn > 0) {
+        pieces.push(rectReducerTypeSectionGeometry(currentX, currentX + straightIn, inletProfile, inletProfile));
+        currentX += straightIn;
+      }
+
+      pieces.push(rectReducerTypeSectionGeometry(currentX, currentX + transitionLength, inletProfile, outletProfile));
+      currentX += transitionLength;
+
+      if (straightOut > 0) {
+        pieces.push(rectReducerTypeSectionGeometry(currentX, currentX + straightOut, outletProfile, outletProfile));
+        currentX += straightOut;
+      }
+
+      const shell = mergeIndexedGeometries(pieces);
+      group.add(meshFromGeometry(shell, materialSurface));
+      let areaMm2 = geometryArea(shell);
+
+      if (includeCaps) {
+        const cap1 = rectReducerTypeCapGeometry(0, inletProfile, -1);
+        const cap2 = rectReducerTypeCapGeometry(currentX, outletProfile, 1);
+        group.add(meshFromGeometry(cap1, materialCaps));
+        group.add(meshFromGeometry(cap2, materialCaps));
+        areaMm2 += geometryArea(cap1) + geometryArea(cap2);
       }
 
       return finishProduct(group, areaMm2);
@@ -671,11 +1108,109 @@ function validate(typeKey, params) {
     }
 
     function buildRoundRectOffsetTransition(p, includeCaps) {
-      const result = roundRectGeometry(p.diameter / 2, p.width, p.height, p.length, 128, includeCaps, p.offsetX, p.offsetY);
+      const width = Math.max(1, p.width);
+      const height = Math.max(1, p.height);
+      const radius = Math.max(0.5, p.diameter / 2);
+      const straightIn = Math.max(0, p.straightH || 0);
+      const straightOut = Math.max(0, p.straightH1 || 0);
+      const transitionLength = Math.max(1, p.length - straightIn - straightOut);
+      const rawOffsetA1 = Number(p.offsetA1);
+      const rawOffsetB1 = Number(p.offsetB1);
+      const fallbackOffsetA1 = Number(p.offsetY);
+      const fallbackOffsetB1 = Number(p.offsetX);
+      const circleY = Number.isFinite(rawOffsetA1) ? rawOffsetA1 : (Number.isFinite(fallbackOffsetA1) ? fallbackOffsetA1 : 0);
+      const circleZ = Number.isFinite(rawOffsetB1) ? rawOffsetB1 : (Number.isFinite(fallbackOffsetB1) ? fallbackOffsetB1 : 0);
+      const segments = 64;
+      const rectProfile = rectToRoundRectProfile(height, width, segments);
+      const circleProfile = rectToRoundCircleProfile(radius, circleY, circleZ, segments);
+      const rings = [];
+      let currentX = 0;
+
+      rings.push({ x: currentX, profile: rectProfile });
+      if (straightIn > 0) {
+        currentX += straightIn;
+        rings.push({ x: currentX, profile: rectProfile });
+      }
+
+      currentX += transitionLength;
+      rings.push({ x: currentX, profile: circleProfile });
+
+      if (straightOut > 0) {
+        currentX += straightOut;
+        rings.push({ x: currentX, profile: circleProfile });
+      }
+
+      const side = rectToRoundRingsGeometry(rings, segments);
       const group = new THREE.Group();
-      group.add(meshFromGeometry(result.side, materialSurface));
-      result.caps.forEach((cap) => group.add(meshFromGeometry(cap, materialCaps)));
-      return finishProduct(group, result.areaMm2);
+      group.add(meshFromGeometry(side, materialSurface));
+      let areaMm2 = geometryArea(side);
+
+      const bead = new THREE.TorusGeometry(radius, 4, 16, segments);
+      bead.rotateY(Math.PI / 2);
+      bead.translate(currentX, circleY, circleZ);
+      group.add(meshFromGeometry(bead, materialSurface));
+      areaMm2 += geometryArea(bead);
+
+      if (includeCaps) {
+        const rectCap = rectToRoundProfileCapGeometry(0, rectProfile, -1);
+        const circleCap = orientedCircleCapGeometry(radius, new THREE.Vector3(currentX, circleY, circleZ), new THREE.Vector3(1, 0, 0), segments);
+        group.add(meshFromGeometry(rectCap, materialCaps));
+        group.add(meshFromGeometry(circleCap, materialCaps));
+        areaMm2 += geometryArea(rectCap) + geometryArea(circleCap);
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
+    function buildRectToRoundTypes(p, includeCaps) {
+      const type = clampInteger(p.type || 1, 1, 4);
+      const width = Math.max(1, p.width);
+      const height = Math.max(1, p.height);
+      const radius = Math.max(0.5, p.diameter / 2);
+      const straightIn = Math.max(0, p.straightH || 0);
+      const straightOut = Math.max(0, p.straightH1 || 0);
+      const transitionLength = Math.max(1, p.length - straightIn - straightOut);
+      const segments = 64;
+      const rectProfile = rectToRoundRectProfile(height, width, segments);
+      const circleCenter = rectToRoundCircleCenter(type, height, width, radius);
+      const circleProfile = rectToRoundCircleProfile(radius, circleCenter.y, circleCenter.z, segments);
+      const rings = [];
+      let currentX = 0;
+
+      rings.push({ x: currentX, profile: rectProfile });
+      if (straightIn > 0) {
+        currentX += straightIn;
+        rings.push({ x: currentX, profile: rectProfile });
+      }
+
+      currentX += transitionLength;
+      rings.push({ x: currentX, profile: circleProfile });
+
+      if (straightOut > 0) {
+        currentX += straightOut;
+        rings.push({ x: currentX, profile: circleProfile });
+      }
+
+      const side = rectToRoundRingsGeometry(rings, segments);
+      const group = new THREE.Group();
+      group.add(meshFromGeometry(side, materialSurface));
+      let areaMm2 = geometryArea(side);
+
+      const bead = new THREE.TorusGeometry(radius, 4, 16, segments);
+      bead.rotateY(Math.PI / 2);
+      bead.translate(currentX, circleCenter.y, circleCenter.z);
+      group.add(meshFromGeometry(bead, materialSurface));
+      areaMm2 += geometryArea(bead);
+
+      if (includeCaps) {
+        const rectCap = rectToRoundProfileCapGeometry(0, rectProfile, -1);
+        const circleCap = orientedCircleCapGeometry(radius, new THREE.Vector3(currentX, circleCenter.y, circleCenter.z), new THREE.Vector3(1, 0, 0), segments);
+        group.add(meshFromGeometry(rectCap, materialCaps));
+        group.add(meshFromGeometry(circleCap, materialCaps));
+        areaMm2 += geometryArea(rectCap) + geometryArea(circleCap);
+      }
+
+      return finishProduct(group, areaMm2);
     }
 
     function buildSandwichRoundDuct(p, includeCaps) {
@@ -994,14 +1529,14 @@ function validate(typeKey, params) {
       const radius = p.diameter / 2;
       const l = p.lengthL ?? p.height ?? 0;
       // Один торец заглушки всегда присутствует и считается.
-      group.add(meshFromGeometry(circleCapGeometry(radius, 0, 1, 96), materialSurface));
+      group.add(meshFromGeometry(horizontalCircleCapGeometry(radius, 0, 0, 0, 96, 1), materialSurface));
       if (l > 0) {
         const rim = new THREE.CylinderGeometry(radius, radius, l, 96, 1, true);
         rim.translate(0, -l / 2, 0);
         group.add(meshFromGeometry(rim, materialSurface));
       }
       if (includeCaps) {
-        group.add(meshFromGeometry(circleCapGeometry(radius, -l, -1, 96), materialCaps));
+        group.add(meshFromGeometry(horizontalCircleCapGeometry(radius, -l, 0, 0, 96, -1), materialCaps));
       }
       const areaMm2 = Math.PI * radius * radius + Math.PI * p.diameter * l + (includeCaps ? Math.PI * radius * radius : 0);
       return finishProduct(group, areaMm2);
@@ -1650,6 +2185,419 @@ function validate(typeKey, params) {
       return finishProduct(group, areaMm2);
     }
 
+    function buildRoundCross(p, includeCaps) {
+      const wall = 2;
+      const beadThickness = 4;
+      const mainNominalRadius = p.mainDiameter / 2;
+      const mainRadius = mainNominalRadius + wall;
+      const topRadius = p.topDiameter / 2 + wall;
+      const bottomRadius = p.bottomDiameter / 2 + wall;
+      const sideNeck = Math.max(0, p.sideNeckA || 0);
+      const centerLength = Math.max(1, p.centerLength);
+      const totalMainLength = centerLength + 2 * sideNeck;
+      const group = new THREE.Group();
+      const evaluator = new Evaluator();
+      evaluator.useGroups = false;
+
+      let outer = roundCrossBrush(mainRadius, totalMainLength, 0, 0, 0, 0, 0, Math.PI / 2);
+      if (p.topDiameter > 0) {
+        const topLen = mainNominalRadius + Math.max(0, p.topHeightH || 0) + Math.max(0, p.topNeckA1 || 0);
+        const topOuter = roundCrossBrush(topRadius, topLen, 0, topLen / 2, 0, 0, 0, 0);
+        outer = evaluator.evaluate(outer, topOuter, ADDITION);
+      }
+      if (p.bottomDiameter > 0) {
+        const bottomLen = mainNominalRadius + Math.max(0, p.bottomHeightH2 || 0) + Math.max(0, p.bottomNeckA2 || 0);
+        const bottomOuter = roundCrossBrush(bottomRadius, bottomLen, 0, -bottomLen / 2, 0, 0, 0, 0);
+        outer = evaluator.evaluate(outer, bottomOuter, ADDITION);
+      }
+
+      let inner = roundCrossBrush(mainNominalRadius, totalMainLength + 20, 0, 0, 0, 0, 0, Math.PI / 2);
+      if (p.topDiameter > 0) {
+        const topInnerLen = mainNominalRadius + Math.max(0, p.topHeightH || 0) + Math.max(0, p.topNeckA1 || 0) + 20;
+        const topInner = roundCrossBrush(p.topDiameter / 2, topInnerLen, 0, topInnerLen / 2 - 10, 0, 0, 0, 0);
+        inner = evaluator.evaluate(inner, topInner, ADDITION);
+      }
+      if (p.bottomDiameter > 0) {
+        const bottomInnerLen = mainNominalRadius + Math.max(0, p.bottomHeightH2 || 0) + Math.max(0, p.bottomNeckA2 || 0) + 20;
+        const bottomInner = roundCrossBrush(p.bottomDiameter / 2, bottomInnerLen, 0, -(bottomInnerLen / 2 - 10), 0, 0, 0, 0);
+        inner = evaluator.evaluate(inner, bottomInner, ADDITION);
+      }
+
+      const shell = evaluator.evaluate(outer, inner, SUBTRACTION);
+      shell.material = materialSurface;
+      shell.geometry.computeVertexNormals();
+      shell.castShadow = true;
+      shell.receiveShadow = true;
+      group.add(shell);
+      let areaMm2 = geometryArea(shell.geometry);
+
+      const addBead = (radius, x, y, z, axis) => {
+        const bead = new THREE.TorusGeometry(radius, beadThickness, 16, 64);
+        if (axis === "x") bead.rotateY(Math.PI / 2);
+        if (axis === "y") bead.rotateX(Math.PI / 2);
+        bead.translate(x, y, z);
+        group.add(meshFromGeometry(bead, materialSurface));
+        areaMm2 += geometryArea(bead);
+      };
+
+      if (sideNeck > 0) {
+        addBead(mainRadius, -(centerLength / 2 + sideNeck), 0, 0, "x");
+        addBead(mainRadius, -centerLength / 2, 0, 0, "x");
+        addBead(mainRadius, centerLength / 2, 0, 0, "x");
+        addBead(mainRadius, centerLength / 2 + sideNeck, 0, 0, "x");
+      }
+      if (p.topNeckA1 > 0) {
+        addBead(topRadius, 0, mainNominalRadius + Math.max(0, p.topHeightH || 0), 0, "y");
+        addBead(topRadius, 0, mainNominalRadius + Math.max(0, p.topHeightH || 0) + p.topNeckA1, 0, "y");
+      }
+      if (p.bottomNeckA2 > 0) {
+        addBead(bottomRadius, 0, -(mainNominalRadius + Math.max(0, p.bottomHeightH2 || 0)), 0, "y");
+        addBead(bottomRadius, 0, -(mainNominalRadius + Math.max(0, p.bottomHeightH2 || 0) + p.bottomNeckA2), 0, "y");
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
+    function buildRoundSimpleTee(p, includeCaps) {
+      const wall = 2;
+      const beadThickness = 4;
+      const mainNominalRadius = p.mainDiameter / 2;
+      const mainRadius = mainNominalRadius + wall;
+      const branchRadius = p.branchDiameter / 2 + wall;
+      const sideNeck = Math.max(0, p.sideNeckA || 0);
+      const centerLength = Math.max(1, p.centerLength);
+      const totalMainLength = centerLength + 2 * sideNeck;
+      const branchLen = mainNominalRadius + Math.max(0, p.branchHeightH || 0) + Math.max(0, p.branchNeckA1 || 0);
+      const group = new THREE.Group();
+      const evaluator = new Evaluator();
+      evaluator.useGroups = false;
+
+      let outer = roundCrossBrush(mainRadius, totalMainLength, 0, 0, 0, 0, 0, Math.PI / 2);
+      if (p.branchDiameter > 0) {
+        const branchOuter = roundCrossBrush(branchRadius, branchLen, 0, branchLen / 2, 0, 0, 0, 0);
+        outer = evaluator.evaluate(outer, branchOuter, ADDITION);
+      }
+
+      let inner = roundCrossBrush(mainNominalRadius, totalMainLength + 40, 0, 0, 0, 0, 0, Math.PI / 2);
+      if (p.branchDiameter > 0) {
+        const branchInnerLen = branchLen + 40;
+        const branchInner = roundCrossBrush(p.branchDiameter / 2, branchInnerLen, 0, branchInnerLen / 2 - 20, 0, 0, 0, 0);
+        inner = evaluator.evaluate(inner, branchInner, ADDITION);
+      }
+
+      const shell = evaluator.evaluate(outer, inner, SUBTRACTION);
+      shell.material = materialSurface;
+      shell.geometry.computeVertexNormals();
+      shell.castShadow = true;
+      shell.receiveShadow = true;
+      group.add(shell);
+      let areaMm2 = geometryArea(shell.geometry);
+
+      const addBead = (radius, x, y, z, axis) => {
+        const bead = new THREE.TorusGeometry(radius, beadThickness, 16, 64);
+        if (axis === "x") bead.rotateY(Math.PI / 2);
+        if (axis === "y") bead.rotateX(Math.PI / 2);
+        bead.translate(x, y, z);
+        group.add(meshFromGeometry(bead, materialSurface));
+        areaMm2 += geometryArea(bead);
+      };
+
+      if (sideNeck > 0) {
+        addBead(mainRadius, -(centerLength / 2 + sideNeck), 0, 0, "x");
+        addBead(mainRadius, -centerLength / 2, 0, 0, "x");
+        addBead(mainRadius, centerLength / 2, 0, 0, "x");
+        addBead(mainRadius, centerLength / 2 + sideNeck, 0, 0, "x");
+      }
+      if (p.branchNeckA1 > 0) {
+        addBead(branchRadius, 0, mainNominalRadius + Math.max(0, p.branchHeightH || 0), 0, "y");
+        addBead(branchRadius, 0, mainNominalRadius + Math.max(0, p.branchHeightH || 0) + p.branchNeckA1, 0, "y");
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
+    function buildRoundObliqueTee(p, includeCaps) {
+      const wall = 2;
+      const beadThickness = 4;
+      const mainNominalRadius = p.mainDiameter / 2;
+      const mainRadius = mainNominalRadius + wall;
+      const branchRadius = p.branchDiameter / 2 + wall;
+      const sideNeck = Math.max(0, p.sideNeckA || 0);
+      const centerLength = Math.max(1, p.centerLength);
+      const totalMainLength = centerLength + 2 * sideNeck;
+      const angleDeg = Math.max(15, Math.min(90, p.branchAngle || 45));
+      const alpha = degToRad(angleDeg);
+      const group = new THREE.Group();
+      const evaluator = new Evaluator();
+      evaluator.useGroups = false;
+
+      const intersectX = 0;
+      const shiftX = intersectX - mainNominalRadius / Math.tan(alpha);
+      const distToTopAxis = mainNominalRadius / Math.sin(alpha);
+      const contourOffsetAlongAxis = (p.branchDiameter / 2) / Math.tan(alpha);
+      const distToTopContour = distToTopAxis - contourOffsetAlongAxis;
+      const distToBottomContour = distToTopAxis + contourOffsetAlongAxis;
+      const firstBeadPos = distToBottomContour + Math.max(0, p.branchHeightH || 0);
+      const topEndPos = firstBeadPos + Math.max(0, p.branchNeckA1 || 0);
+      const hiAngleK = THREE.MathUtils.clamp((angleDeg - 80) / 10, 0, 1);
+      const rearEmbed = wall + 2 + hiAngleK * 10;
+      const joinOverlap = 8 + hiAngleK * 20;
+      const branchStartPos = distToTopContour - rearEmbed - joinOverlap;
+      const branchOuterLen = Math.max(1, topEndPos - branchStartPos);
+
+      let outer = roundObliqueTeeMainBrush(mainRadius, totalMainLength);
+      if (p.branchDiameter > 0) {
+        const branchOuter = roundObliqueTeeBranchBrush(branchRadius, branchOuterLen, branchStartPos, shiftX, alpha);
+        outer = evaluator.evaluate(outer, branchOuter, ADDITION);
+      }
+
+      let inner = roundObliqueTeeMainBrush(mainNominalRadius, totalMainLength + 20);
+      if (p.branchDiameter > 0) {
+        const innerExtraEmbed = 14 + hiAngleK * 14;
+        const branchInnerLen = branchOuterLen + innerExtraEmbed + 40;
+        const branchInner = roundObliqueTeeBranchBrush(p.branchDiameter / 2, branchInnerLen, branchStartPos - innerExtraEmbed, shiftX, alpha);
+        inner = evaluator.evaluate(inner, branchInner, ADDITION);
+      }
+
+      const shell = evaluator.evaluate(outer, inner, SUBTRACTION);
+      shell.material = materialSurface;
+      shell.geometry.computeVertexNormals();
+      shell.castShadow = true;
+      shell.receiveShadow = true;
+      group.add(shell);
+      let areaMm2 = geometryArea(shell.geometry);
+
+      const addBead = (radius, x, y, z, axis) => {
+        const bead = new THREE.TorusGeometry(radius, beadThickness, 16, 64);
+        if (axis === "x") bead.rotateY(Math.PI / 2);
+        bead.translate(x, y, z);
+        group.add(meshFromGeometry(bead, materialSurface));
+        areaMm2 += geometryArea(bead);
+      };
+      const addAlignedBead = (radius, x, y, z, axis) => {
+        const bead = new THREE.TorusGeometry(radius, beadThickness, 16, 64);
+        const mesh = meshFromGeometry(bead, materialSurface);
+        mesh.position.set(x, y, z);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
+        group.add(mesh);
+        areaMm2 += geometryArea(bead);
+      };
+
+      if (sideNeck > 0) {
+        addBead(mainRadius, -(centerLength / 2 + sideNeck), 0, 0, "x");
+        addBead(mainRadius, -centerLength / 2, 0, 0, "x");
+        addBead(mainRadius, centerLength / 2, 0, 0, "x");
+        addBead(mainRadius, centerLength / 2 + sideNeck, 0, 0, "x");
+      }
+      if (p.branchDiameter > 0 && p.branchNeckA1 > 0) {
+        const beadX = shiftX + firstBeadPos * Math.cos(alpha);
+        const beadY = firstBeadPos * Math.sin(alpha);
+        addAlignedBead(branchRadius, beadX, beadY, 0, new THREE.Vector3(Math.cos(alpha), Math.sin(alpha), 0));
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
+    function buildRoundTransitionTee(p, includeCaps) {
+      const rLeft = p.leftDiameter / 2;
+      const rRight = p.rightDiameter / 2;
+      const rBranch = p.branchDiameter / 2;
+      const centerLength = Math.max(1, p.centerLength);
+      const sideNeck = Math.max(0, p.sideNeckA || 0);
+      const angleDeg = Math.max(15, Math.min(90, p.branchAngle || 45));
+      const alpha = degToRad(angleDeg);
+      const segments = 64;
+      const contourSegments = Math.max(segments * 6, 240);
+      const ringTube = Math.max(4, Math.min(p.leftDiameter, p.rightDiameter, p.branchDiameter) * 0.018);
+      const group = new THREE.Group();
+
+      const frame = roundTransitionSurfaceBranchFrame(alpha);
+      const surfaceX = centerLength / 2;
+      const radiusAtSurface = roundTransitionSurfaceRadiusAtX(surfaceX, centerLength, rLeft, rRight);
+      const surfacePoint = new THREE.Vector3(surfaceX, radiusAtSurface, 0);
+      const mainSlope = (rRight - rLeft) / centerLength;
+      const smallSideSign = mainSlope <= 0 ? -1 : 1;
+      const smallSideOffset = frame.w.clone().multiplyScalar(smallSideSign * rBranch);
+      const denom = frame.u.y - mainSlope * frame.u.x;
+      const sContactSmall = Math.abs(denom) > 1e-6
+        ? (smallSideSign * rBranch * (mainSlope * frame.w.x - frame.w.y)) / denom
+        : 0;
+      const branchBodyLength = Math.max(5, Math.max(0, p.branchHeightH || 0) + sContactSmall);
+      const branchEmbed = roundTransitionSurfaceRequiredBranchEmbed(surfacePoint, frame, rBranch, centerLength, rLeft, rRight);
+      const branchStartProfile = roundTransitionSurfaceBranchStartProfile(
+        surfacePoint,
+        frame,
+        rBranch,
+        branchEmbed,
+        contourSegments,
+        centerLength,
+        rLeft,
+        rRight
+      );
+      const branchCollarStart = surfacePoint.clone().addScaledVector(frame.u, branchBodyLength);
+      const branchTotal = branchBodyLength + Math.max(0, p.branchNeckA1 || 0);
+      const holePoints = branchStartProfile.map((s, i) => {
+        const theta = Math.PI * 2 * i / branchStartProfile.length;
+        return surfacePoint.clone()
+          .addScaledVector(frame.u, s)
+          .addScaledVector(frame.v, rBranch * Math.cos(theta))
+          .addScaledVector(frame.w, rBranch * Math.sin(theta));
+      });
+
+      let areaMm2 = 0;
+      const addSurface = (geometry) => {
+        const mesh = meshFromGeometry(geometry, materialSurface);
+        mesh.userData.skipEdges = true;
+        group.add(mesh);
+        areaMm2 += geometryArea(geometry);
+      };
+
+      if (sideNeck > 0) {
+        const leftCollar = roundTransitionSurfaceCylinderXGeometry(sideNeck, rLeft, segments);
+        leftCollar.translate(-sideNeck / 2, 0, 0);
+        addSurface(leftCollar);
+      }
+
+      addSurface(roundTransitionSurfaceFrustumWithExactHole(centerLength, rLeft, rRight, holePoints));
+
+      if (sideNeck > 0) {
+        const rightCollar = roundTransitionSurfaceCylinderXGeometry(sideNeck, rRight, segments);
+        rightCollar.translate(centerLength + sideNeck / 2, 0, 0);
+        addSurface(rightCollar);
+      }
+
+      addSurface(roundTransitionSurfaceTrimmedCylinderGeometry(
+        rBranch,
+        branchStartProfile,
+        branchBodyLength,
+        surfacePoint,
+        frame,
+        contourSegments,
+        56
+      ));
+
+      if (p.branchNeckA1 > 0) {
+        addSurface(roundTransitionSurfaceCylinderAlongAxisGeometry(
+          p.branchNeckA1,
+          rBranch,
+          branchCollarStart,
+          frame,
+          segments
+        ));
+      }
+
+      const addRingX = (x, radius) => {
+        const bead = new THREE.TorusGeometry(radius, ringTube, 16, segments);
+        bead.rotateY(Math.PI / 2);
+        bead.translate(x, 0, 0);
+        group.add(meshFromGeometry(bead, materialSurface));
+        areaMm2 += geometryArea(bead);
+      };
+      const addAlignedRing = (radius, center, axis) => {
+        const bead = new THREE.TorusGeometry(radius, ringTube, 16, segments);
+        const mesh = meshFromGeometry(bead, materialSurface);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
+        mesh.position.copy(center);
+        group.add(mesh);
+        areaMm2 += geometryArea(bead);
+      };
+
+      addRingX(0, rLeft);
+      addRingX(centerLength, rRight);
+      if (p.branchDiameter > 0 && p.branchNeckA1 > 0) {
+        addAlignedRing(rBranch, branchCollarStart, frame.u);
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
+    function buildRoundRectCenterTee(p, includeCaps) {
+      const wall = 2;
+      const beadThickness = 4;
+      const mainNominalRadius = p.mainDiameter / 2;
+      const mainRadius = mainNominalRadius + wall;
+      const centerLength = Math.max(1, p.centerLength);
+      const sideNeck = Math.max(0, p.sideNeckA || 0);
+      const totalMainLength = centerLength + 2 * sideNeck;
+      const rectLength = Math.max(1, p.rectLengthA);
+      const rectWidth = Math.max(1, p.rectWidthB);
+      const branchHeight = Math.max(0, p.branchHeightH || 0);
+      const offsetH1 = Math.max(0, p.offsetH1 || 0);
+      const offsetH2 = Math.max(0, p.offsetH2 || 0);
+      const leftJoinX = -centerLength / 2;
+      const branchCenterX = leftJoinX + offsetH1 + rectLength / 2;
+      const branchCenterZ = mainNominalRadius - offsetH2 - rectWidth / 2;
+      const group = new THREE.Group();
+      const evaluator = new Evaluator();
+      evaluator.useGroups = false;
+
+      let outer = roundCrossBrush(mainRadius, totalMainLength, 0, 0, 0, 0, 0, Math.PI / 2);
+      if (rectLength > 0 && rectWidth > 0) {
+        const joinDepthOuter = 18;
+        const zMinOuter = branchCenterZ - (rectWidth / 2 + wall);
+        const zMaxOuter = branchCenterZ + (rectWidth / 2 + wall);
+        const zEdgeOuter = Math.max(Math.abs(zMinOuter), Math.abs(zMaxOuter));
+        const contactYOuter = Math.sqrt(Math.max(0, mainRadius * mainRadius - zEdgeOuter * zEdgeOuter));
+        const outerTopY = mainNominalRadius + wall + branchHeight;
+        const outerBottomY = contactYOuter - joinDepthOuter;
+        const branchOuter = roundRectCenterTeeBoxBrush(
+          rectLength + 2 * wall,
+          Math.max(1, outerTopY - outerBottomY),
+          rectWidth + 2 * wall,
+          branchCenterX,
+          (outerTopY + outerBottomY) / 2,
+          branchCenterZ
+        );
+        outer = evaluator.evaluate(outer, branchOuter, ADDITION);
+      }
+
+      let inner = roundCrossBrush(mainNominalRadius, totalMainLength + 40, 0, 0, 0, 0, 0, Math.PI / 2);
+      if (rectLength > 0 && rectWidth > 0) {
+        const innerTopExtra = 30;
+        const innerBottomExtra = 26;
+        const zMinInner = branchCenterZ - rectWidth / 2;
+        const zMaxInner = branchCenterZ + rectWidth / 2;
+        const zEdgeInner = Math.max(Math.abs(zMinInner), Math.abs(zMaxInner));
+        const contactYInner = Math.sqrt(Math.max(0, mainNominalRadius * mainNominalRadius - zEdgeInner * zEdgeInner));
+        const innerTopY = mainNominalRadius + wall + branchHeight + innerTopExtra;
+        const innerBottomY = contactYInner - 18 - innerBottomExtra;
+        const branchInner = roundRectCenterTeeBoxBrush(
+          rectLength,
+          Math.max(1, innerTopY - innerBottomY),
+          rectWidth,
+          branchCenterX,
+          (innerTopY + innerBottomY) / 2,
+          branchCenterZ
+        );
+        inner = evaluator.evaluate(inner, branchInner, ADDITION);
+      }
+
+      const shell = evaluator.evaluate(outer, inner, SUBTRACTION);
+      shell.material = materialSurface;
+      shell.geometry.computeVertexNormals();
+      shell.castShadow = true;
+      shell.receiveShadow = true;
+      shell.userData.skipEdges = true;
+      group.add(shell);
+      let areaMm2 = geometryArea(shell.geometry);
+
+      const addBead = (radius, x) => {
+        const bead = new THREE.TorusGeometry(radius, beadThickness, 16, 64);
+        bead.rotateY(Math.PI / 2);
+        bead.translate(x, 0, 0);
+        group.add(meshFromGeometry(bead, materialSurface));
+        areaMm2 += geometryArea(bead);
+      };
+      if (sideNeck > 0) {
+        addBead(mainRadius, -(centerLength / 2 + sideNeck));
+        addBead(mainRadius, -centerLength / 2);
+        addBead(mainRadius, centerLength / 2);
+        addBead(mainRadius, centerLength / 2 + sideNeck);
+      }
+
+      return finishProduct(group, areaMm2);
+    }
+
     function buildRoundTee(p, includeCaps) {
       const group = new THREE.Group();
       const main = buildRawRoundTakeoff(p.mainDiameter, p.mainLength, 90);
@@ -1669,56 +2617,652 @@ function validate(typeKey, params) {
       return finishProduct(group, areaMm2);
     }
 
-    function buildRectTee(p, includeCaps) {
-      const group = new THREE.Group();
-      group.add(meshFromGeometry(rectTubeGeometry(p.mainWidth, p.mainHeight, p.mainLength), materialSurface));
-      let areaMm2 = 2 * (p.mainWidth + p.mainHeight) * p.mainLength;
-      const count = Math.round(p.branchCount);
+    function roundCrossBrush(radius, length, x, y, z, rotX, rotY, rotZ) {
+      const geometry = new THREE.CylinderGeometry(radius, radius, length, 96);
+      const brush = new Brush(geometry, materialSurface);
+      brush.position.set(x, y, z);
+      brush.rotation.set(rotX, rotY, rotZ);
+      brush.updateMatrixWorld();
+      return brush;
+    }
 
-      for (let i = 0; i < count; i += 1) {
-        const branch = meshFromGeometry(rectTubeGeometry(p.branchWidth, p.branchHeight, p.branchLength), materialSurface);
-        branch.rotation.y = Math.PI / 2;
-        branch.position.z = (i - (count - 1) / 2) * p.branchWidth;
-        group.add(branch);
-        areaMm2 += 2 * (p.branchWidth + p.branchHeight) * p.branchLength;
+    function roundObliqueTeeMainBrush(radius, length) {
+      const geometry = new THREE.CylinderGeometry(radius, radius, length, 96);
+      geometry.rotateZ(-Math.PI / 2);
+      const brush = new Brush(geometry, materialSurface);
+      brush.updateMatrixWorld();
+      return brush;
+    }
+
+    function roundObliqueTeeBranchBrush(radius, length, startAlong, shiftX, angleRad) {
+      const geometry = new THREE.CylinderGeometry(radius, radius, length, 96);
+      geometry.translate(0, startAlong + length / 2, 0);
+      geometry.rotateZ(angleRad - Math.PI / 2);
+      geometry.translate(shiftX, 0, 0);
+      const brush = new Brush(geometry, materialSurface);
+      brush.updateMatrixWorld();
+      return brush;
+    }
+
+    function roundTransitionSurfaceBranchFrame(alphaRad) {
+      const u = new THREE.Vector3(Math.cos(alphaRad), Math.sin(alphaRad), 0).normalize();
+      const v = new THREE.Vector3(0, 0, 1);
+      const w = new THREE.Vector3(-Math.sin(alphaRad), Math.cos(alphaRad), 0).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), u);
+      return { u, v, w, q };
+    }
+
+    function roundTransitionSurfaceRadiusAtX(x, length, rLeft, rRight) {
+      const clamped = Math.max(0, Math.min(length, x));
+      return rLeft + (rRight - rLeft) * (clamped / Math.max(length, 1));
+    }
+
+    function roundTransitionSurfacePointInsideMain(point, length, rLeft, rRight, margin = 2) {
+      const radius = roundTransitionSurfaceRadiusAtX(point.x, length, rLeft, rRight);
+      const radial = Math.hypot(point.y, point.z);
+      return radial <= radius - margin;
+    }
+
+    function roundTransitionSurfaceRequiredBranchEmbed(surfacePoint, frame, branchRadius, length, rLeft, rRight) {
+      const maxEmbed = Math.max(240, branchRadius * 3 + 80);
+      for (let embed = 20; embed <= maxEmbed; embed += 2) {
+        let ok = true;
+        for (let i = 0; i < 96; i += 1) {
+          const theta = Math.PI * 2 * i / 96;
+          const point = surfacePoint.clone()
+            .addScaledVector(frame.u, -embed)
+            .addScaledVector(frame.v, branchRadius * Math.cos(theta))
+            .addScaledVector(frame.w, branchRadius * Math.sin(theta));
+          if (!roundTransitionSurfacePointInsideMain(point, length, rLeft, rRight, 2)) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) return embed + 6;
+      }
+      return maxEmbed;
+    }
+
+    function roundTransitionSurfaceSolveBranchS(surfacePoint, frame, branchRadius, theta, searchMin, searchMax, length, rLeft, rRight) {
+      const evalF = (s) => {
+        const point = surfacePoint.clone()
+          .addScaledVector(frame.u, s)
+          .addScaledVector(frame.v, branchRadius * Math.cos(theta))
+          .addScaledVector(frame.w, branchRadius * Math.sin(theta));
+        return Math.hypot(point.y, point.z) - roundTransitionSurfaceRadiusAtX(point.x, length, rLeft, rRight);
+      };
+
+      let bestS = 0;
+      let bestAbs = Infinity;
+      let prevS = searchMin;
+      let prevF = evalF(prevS);
+      for (let i = 1; i <= 220; i += 1) {
+        const s = searchMin + (searchMax - searchMin) * (i / 220);
+        const f = evalF(s);
+        if (Math.abs(f) < bestAbs) {
+          bestAbs = Math.abs(f);
+          bestS = s;
+        }
+        if ((prevF <= 0 && f >= 0) || (prevF >= 0 && f <= 0)) {
+          let a = prevS;
+          let b = s;
+          let fa = prevF;
+          for (let k = 0; k < 28; k += 1) {
+            const mid = (a + b) / 2;
+            const fm = evalF(mid);
+            if ((fa <= 0 && fm >= 0) || (fa >= 0 && fm <= 0)) {
+              b = mid;
+            } else {
+              a = mid;
+              fa = fm;
+            }
+          }
+          return (a + b) / 2;
+        }
+        prevS = s;
+        prevF = f;
+      }
+      return bestS;
+    }
+
+    function roundTransitionSurfaceBranchStartProfile(surfacePoint, frame, branchRadius, branchEmbed, radialSegments, length, rLeft, rRight) {
+      const starts = [];
+      const searchMin = -branchEmbed - 12;
+      const searchMax = Math.max(120, branchRadius * 1.5);
+      for (let i = 0; i < radialSegments; i += 1) {
+        const theta = Math.PI * 2 * i / radialSegments;
+        starts.push(roundTransitionSurfaceSolveBranchS(surfacePoint, frame, branchRadius, theta, searchMin, searchMax, length, rLeft, rRight));
+      }
+      return starts;
+    }
+
+    function roundTransitionSurfaceCylinderXGeometry(length, radius, segments) {
+      const geometry = new THREE.CylinderGeometry(radius, radius, length, segments, 1, true);
+      geometry.rotateZ(-Math.PI / 2);
+      return geometry;
+    }
+
+    function roundTransitionSurfaceCylinderAlongAxisGeometry(length, radius, origin, frame, segments) {
+      const geometry = roundTransitionSurfaceCylinderXGeometry(length, radius, segments);
+      geometry.applyQuaternion(frame.q);
+      geometry.translate(
+        origin.x + frame.u.x * length / 2,
+        origin.y + frame.u.y * length / 2,
+        origin.z + frame.u.z * length / 2
+      );
+      return geometry;
+    }
+
+    function roundTransitionSurfaceTrimmedCylinderGeometry(radius, startDistances, endDistance, origin, frame, radialSegments, lengthSegments) {
+      const vertices = [];
+      const indices = [];
+      for (let ix = 0; ix <= lengthSegments; ix += 1) {
+        const f = ix / Math.max(lengthSegments, 1);
+        for (let i = 0; i < radialSegments; i += 1) {
+          const theta = Math.PI * 2 * i / radialSegments;
+          const start = startDistances[i];
+          const s = start + (endDistance - start) * f;
+          const point = origin.clone()
+            .addScaledVector(frame.u, s)
+            .addScaledVector(frame.v, radius * Math.cos(theta))
+            .addScaledVector(frame.w, radius * Math.sin(theta));
+          vertices.push(point.x, point.y, point.z);
+        }
+      }
+      const getIndex = (ix, i) => ix * radialSegments + ((i % radialSegments) + radialSegments) % radialSegments;
+      for (let ix = 0; ix < lengthSegments; ix += 1) {
+        for (let i = 0; i < radialSegments; i += 1) {
+          const a = getIndex(ix, i);
+          const b = getIndex(ix + 1, i);
+          const c = getIndex(ix + 1, i + 1);
+          const d = getIndex(ix, i + 1);
+          indices.push(a, b, c, a, c, d);
+        }
+      }
+      return indexedGeometry(vertices, indices);
+    }
+
+    function roundTransitionSurfaceFrustumWithExactHole(length, rLeft, rRight, holePoints3D) {
+      const vertices = [];
+      const indices = [];
+      const twoPi = Math.PI * 2;
+      const rawAngles = holePoints3D.map((point) => Math.atan2(point.z, point.y));
+      let sx = 0;
+      let sy = 0;
+      rawAngles.forEach((angle) => {
+        sx += Math.cos(angle);
+        sy += Math.sin(angle);
+      });
+      const seam = Math.atan2(sy, sx) - Math.PI;
+      const unwrapPhi = (phi) => {
+        let result = phi;
+        while (result < seam) result += twoPi;
+        while (result >= seam + twoPi) result -= twoPi;
+        return result;
+      };
+      const radiusAtX = (x) => rLeft + (rRight - rLeft) * (x / Math.max(length, 1));
+      const addVertex = (x, phi) => {
+        const radius = radiusAtX(x);
+        vertices.push(x, radius * Math.cos(phi), radius * Math.sin(phi));
+        return vertices.length / 3 - 1;
+      };
+
+      const holeLoop = holePoints3D.map((point) => ({
+        x: Math.max(0, Math.min(length, point.x)),
+        phi: unwrapPhi(Math.atan2(point.z, point.y))
+      }));
+      const holeSorted = [...holeLoop].sort((a, b) => a.phi - b.phi);
+      const phiMin = holeSorted[0].phi;
+      const phiMax = holeSorted[holeSorted.length - 1].phi;
+
+      const rowIntersections = (phi) => {
+        const candidates = [];
+        for (let i = 0; i < holeLoop.length; i += 1) {
+          const a = holeLoop[i];
+          const b = holeLoop[(i + 1) % holeLoop.length];
+          if ((a.phi <= phi && b.phi > phi) || (b.phi <= phi && a.phi > phi)) {
+            const span = b.phi - a.phi;
+            if (Math.abs(span) > 1e-9) {
+              const t = (phi - a.phi) / span;
+              candidates.push(a.x + (b.x - a.x) * t);
+            }
+          }
+        }
+        if (candidates.length >= 2) {
+          candidates.sort((a, b) => a - b);
+          return [candidates[0], candidates[candidates.length - 1]];
+        }
+
+        let nearest = holeSorted[0];
+        let best = Math.abs(nearest.phi - phi);
+        holeSorted.forEach((point) => {
+          const distance = Math.abs(point.phi - phi);
+          if (distance < best) {
+            best = distance;
+            nearest = point;
+          }
+        });
+        return [nearest.x, nearest.x];
+      };
+
+      const makePatch = (phiA, phiB, xLeftFn, xRightFn, phiSegments, xSegments) => {
+        if (Math.abs(phiB - phiA) < 1e-6) return;
+        const rows = [];
+        for (let j = 0; j <= phiSegments; j += 1) {
+          const phi = phiA + (phiB - phiA) * (j / Math.max(phiSegments, 1));
+          const xLeft = xLeftFn(phi);
+          const xRight = xRightFn(phi);
+          const row = [];
+          for (let k = 0; k <= xSegments; k += 1) {
+            const x = xLeft + (xRight - xLeft) * (k / Math.max(xSegments, 1));
+            row.push(addVertex(x, phi));
+          }
+          rows.push(row);
+        }
+        for (let j = 0; j < phiSegments; j += 1) {
+          for (let k = 0; k < xSegments; k += 1) {
+            const a = rows[j][k];
+            const b = rows[j + 1][k];
+            const c = rows[j + 1][k + 1];
+            const d = rows[j][k + 1];
+            indices.push(a, b, c, a, c, d);
+          }
+        }
+      };
+
+      makePatch(seam, phiMin, () => 0, () => length, Math.max(4, Math.round(96 * (phiMin - seam) / twoPi)), 96);
+      makePatch(phiMin, phiMax, () => 0, (phi) => rowIntersections(phi)[0], 180, 44);
+      makePatch(phiMin, phiMax, (phi) => rowIntersections(phi)[1], () => length, 180, 44);
+      makePatch(phiMax, seam + twoPi, () => 0, () => length, Math.max(4, Math.round(96 * (seam + twoPi - phiMax) / twoPi)), 96);
+
+      return indexedGeometry(vertices, indices);
+    }
+
+    function roundTransitionTeeMainBrush(leftRadius, rightRadius, centerLength, sideNeck) {
+      const evaluator = new Evaluator();
+      evaluator.useGroups = false;
+      const makeBrush = (geometry) => {
+        const brush = new Brush(geometry, materialSurface);
+        brush.updateMatrixWorld();
+        return brush;
+      };
+
+      const transitionGeometry = new THREE.CylinderGeometry(rightRadius, leftRadius, centerLength, 96);
+      transitionGeometry.rotateZ(-Math.PI / 2);
+      let result = makeBrush(transitionGeometry);
+
+      if (sideNeck > 0) {
+        const leftGeometry = new THREE.CylinderGeometry(leftRadius, leftRadius, sideNeck, 96);
+        leftGeometry.rotateZ(-Math.PI / 2);
+        leftGeometry.translate(-(centerLength / 2 + sideNeck / 2), 0, 0);
+        result = evaluator.evaluate(result, makeBrush(leftGeometry), ADDITION);
+
+        const rightGeometry = new THREE.CylinderGeometry(rightRadius, rightRadius, sideNeck, 96);
+        rightGeometry.rotateZ(-Math.PI / 2);
+        rightGeometry.translate(centerLength / 2 + sideNeck / 2, 0, 0);
+        result = evaluator.evaluate(result, makeBrush(rightGeometry), ADDITION);
+      }
+
+      return result;
+    }
+
+    function roundRectCenterTeeBoxBrush(width, height, depth, x, y, z) {
+      const geometry = new THREE.BoxGeometry(width, height, depth);
+      const brush = new Brush(geometry, materialSurface);
+      brush.position.set(x, y, z);
+      brush.updateMatrixWorld();
+      return brush;
+    }
+
+    function roundCrossMainCylinderGeometry(radius, length, topBranchRadius, bottomBranchRadius, radialSegments, lengthSegments) {
+      const vertices = [];
+      const indices = [];
+      const halfLength = length / 2;
+
+      for (let ix = 0; ix <= lengthSegments; ix += 1) {
+        const x = -halfLength + length * (ix / lengthSegments);
+        for (let i = 0; i <= radialSegments; i += 1) {
+          const theta = Math.PI * 2 * (i / radialSegments);
+          vertices.push(x, radius * Math.cos(theta), radius * Math.sin(theta));
+        }
+      }
+
+      const row = radialSegments + 1;
+      const inBranchOpening = (x, y, z) => {
+        if (y > 0 && topBranchRadius > 0 && x * x + z * z < topBranchRadius * topBranchRadius) return true;
+        if (y < 0 && bottomBranchRadius > 0 && x * x + z * z < bottomBranchRadius * bottomBranchRadius) return true;
+        return false;
+      };
+
+      for (let ix = 0; ix < lengthSegments; ix += 1) {
+        const xMid = -halfLength + length * ((ix + 0.5) / lengthSegments);
+        for (let i = 0; i < radialSegments; i += 1) {
+          const thetaMid = Math.PI * 2 * ((i + 0.5) / radialSegments);
+          const yMid = radius * Math.cos(thetaMid);
+          const zMid = radius * Math.sin(thetaMid);
+          if (inBranchOpening(xMid, yMid, zMid)) continue;
+
+          const a = ix * row + i;
+          const b = a + 1;
+          const c = (ix + 1) * row + i + 1;
+          const d = (ix + 1) * row + i;
+          indices.push(a, b, c, a, c, d);
+        }
+      }
+
+      return indexedGeometry(vertices, indices);
+    }
+
+    function roundCrossVerticalBranchGeometry(mainRadius, branchRadius, endFromCenter, sign, radialSegments, lengthSegments) {
+      const vertices = [];
+      const indices = [];
+      const direction = sign >= 0 ? 1 : -1;
+      const safeEnd = Math.max(mainRadius + 1, endFromCenter);
+
+      for (let i = 0; i <= radialSegments; i += 1) {
+        const theta = Math.PI * 2 * (i / radialSegments);
+        const x = branchRadius * Math.cos(theta);
+        const z = branchRadius * Math.sin(theta);
+        const saddleY = direction * Math.sqrt(Math.max(0, mainRadius * mainRadius - z * z));
+        const endY = direction * safeEnd;
+        for (let j = 0; j <= lengthSegments; j += 1) {
+          const t = j / lengthSegments;
+          vertices.push(x, saddleY + (endY - saddleY) * t, z);
+        }
+      }
+
+      const row = lengthSegments + 1;
+      for (let i = 0; i < radialSegments; i += 1) {
+        for (let j = 0; j < lengthSegments; j += 1) {
+          const a = i * row + j;
+          const b = (i + 1) * row + j;
+          const c = (i + 1) * row + j + 1;
+          const d = i * row + j + 1;
+          if (direction > 0) {
+            indices.push(a, b, c, a, c, d);
+          } else {
+            indices.push(a, c, b, a, d, c);
+          }
+        }
+      }
+
+      return indexedGeometry(vertices, indices);
+    }
+
+    function buildRectTee(p, includeCaps) {
+      const length = Math.max(1, p.lengthL ?? p.mainLength ?? 600);
+      const leftHeight = Math.max(1, p.leftHeightA1 ?? p.mainHeight ?? 200);
+      const rightHeight = Math.max(1, p.rightHeightA ?? p.mainHeight ?? 250);
+      const depth = Math.max(1, p.depthB ?? p.mainWidth ?? 300);
+      const branchOffset = Math.max(0, p.branchOffsetH1 ?? 150);
+      const branchWidth = Math.max(1, p.branchWidthA2 ?? p.branchWidth ?? 200);
+      const branchHeight = Math.max(1, p.branchHeightH ?? p.branchLength ?? 150);
+      const rawRadius = Math.max(0, p.radiusR ?? 100);
+      const wall = Math.min(2, Math.max(0.5, Math.min(leftHeight, rightHeight, depth) / 20));
+      const safeBranchWidth = Math.min(branchWidth, length);
+      const safeOffset = Math.max(0, Math.min(branchOffset, length - safeBranchWidth));
+      const xRightBranch = length - safeOffset;
+      const xLeftBranch = xRightBranch - safeBranchWidth;
+      const maxRadius = Math.min(safeOffset, xLeftBranch, branchHeight);
+      const radius = Math.max(0, Math.min(rawRadius, maxRadius));
+      const rightArcCenterX = xRightBranch + radius;
+      const rightArcCenterY = rightHeight + radius;
+      const leftArcCenterX = xLeftBranch - radius;
+      const leftArcCenterY = leftHeight + radius;
+      const branchTopY = Math.max(leftHeight, rightHeight) + branchHeight;
+      const maxMainHeight = Math.max(leftHeight, rightHeight);
+      const group = new THREE.Group();
+
+      const outerShape = new THREE.Shape();
+      outerShape.moveTo(0, 0);
+      outerShape.lineTo(length, 0);
+      outerShape.lineTo(length, rightHeight);
+      if (radius > 0) {
+        outerShape.lineTo(rightArcCenterX, rightHeight);
+        outerShape.absarc(rightArcCenterX, rightArcCenterY, radius, -Math.PI / 2, -Math.PI, true);
+      } else {
+        outerShape.lineTo(xRightBranch, rightHeight);
+      }
+      outerShape.lineTo(xRightBranch, branchTopY);
+      outerShape.lineTo(xLeftBranch, branchTopY);
+      if (radius > 0) {
+        outerShape.lineTo(xLeftBranch, leftArcCenterY);
+        outerShape.absarc(leftArcCenterX, leftArcCenterY, radius, 0, -Math.PI / 2, true);
+      } else {
+        outerShape.lineTo(xLeftBranch, leftHeight);
+      }
+      outerShape.lineTo(0, leftHeight);
+      outerShape.lineTo(0, 0);
+
+      const innerShape = new THREE.Shape();
+      innerShape.moveTo(-10, wall);
+      innerShape.lineTo(length + 10, wall);
+      innerShape.lineTo(length + 10, rightHeight - wall);
+      if (radius > 0) {
+        innerShape.lineTo(rightArcCenterX, rightHeight - wall);
+        innerShape.absarc(rightArcCenterX, rightArcCenterY, radius + wall, -Math.PI / 2, -Math.PI, true);
+      } else {
+        innerShape.lineTo(xRightBranch - wall, rightHeight - wall);
+      }
+      innerShape.lineTo(xRightBranch - wall, branchTopY + 10);
+      innerShape.lineTo(xLeftBranch + wall, branchTopY + 10);
+      if (radius > 0) {
+        innerShape.lineTo(xLeftBranch + wall, leftArcCenterY);
+        innerShape.absarc(leftArcCenterX, leftArcCenterY, radius + wall, 0, -Math.PI / 2, true);
+      } else {
+        innerShape.lineTo(xLeftBranch + wall, leftHeight - wall);
+      }
+      innerShape.lineTo(-10, leftHeight - wall);
+      innerShape.lineTo(-10, wall);
+
+      const evaluator = new Evaluator();
+      evaluator.useGroups = false;
+      const makeBrush = (geometry) => {
+        const brush = new Brush(geometry, materialSurface);
+        brush.updateMatrixWorld();
+        return brush;
+      };
+
+      const outerGeometry = new THREE.ExtrudeGeometry(outerShape, {
+        depth,
+        bevelEnabled: false,
+        curveSegments: 32
+      });
+      outerGeometry.translate(-length / 2, -maxMainHeight / 2, -depth / 2);
+
+      const innerDepth = Math.max(1, depth - 2 * wall);
+      const innerGeometry = new THREE.ExtrudeGeometry(innerShape, {
+        depth: innerDepth,
+        bevelEnabled: false,
+        curveSegments: 32
+      });
+      innerGeometry.translate(-length / 2, -maxMainHeight / 2, -innerDepth / 2);
+
+      const shell = evaluator.evaluate(makeBrush(outerGeometry), makeBrush(innerGeometry), SUBTRACTION);
+      shell.material = materialSurface;
+      shell.geometry.computeVertexNormals();
+      shell.castShadow = true;
+      shell.receiveShadow = true;
+      group.add(shell);
+
+      return finishProduct(group, geometryArea(shell.geometry));
+    }
+
+    function buildRoundOffsetAssembly(p, includeCaps) {
+      const radius = p.diameter / 2;
+      const offset = p.offsetT || 0;
+      const straightA = Math.max(0, p.straightA || 0);
+      const straightH = Math.max(0, p.straightH || 0);
+      const straightH1 = Math.max(0, p.straightH1 || 0);
+      const transitionLength = Math.max(1, p.length);
+      const segments = 96;
+      const beadThickness = Math.max(4, p.diameter * 0.018);
+      const group = new THREE.Group();
+
+      const addSurface = (geometry) => {
+        group.add(meshFromGeometry(geometry, materialSurface));
+        return geometryArea(geometry);
+      };
+      const addCylinder = (length, centerX, centerZ) => {
+        if (length <= 0) return 0;
+        const geometry = new THREE.CylinderGeometry(radius, radius, length, segments, 1, true);
+        geometry.rotateZ(-Math.PI / 2);
+        geometry.translate(centerX, 0, centerZ);
+        return addSurface(geometry);
+      };
+      const addRing = (x, centerZ) => {
+        const geometry = new THREE.TorusGeometry(radius, beadThickness, 16, segments);
+        geometry.rotateY(Math.PI / 2);
+        geometry.translate(x, 0, centerZ);
+        return addSurface(geometry);
+      };
+
+      const xLeftEnd = -straightH - straightA;
+      const xLeftRing = -straightH;
+      const xTransitionEnd = transitionLength;
+      const xRightRing = transitionLength + straightH1;
+      const xRightEnd = transitionLength + straightH1 + straightA;
+      let areaMm2 = 0;
+
+      areaMm2 += addCylinder(straightA, xLeftEnd + straightA / 2, 0);
+      areaMm2 += addCylinder(straightH, xLeftRing + straightH / 2, 0);
+      areaMm2 += addRing(xLeftRing, 0);
+
+      const transition = roundOffsetLoftGeometry(transitionLength, radius, 0, -offset, segments, 48);
+      areaMm2 += addSurface(transition);
+
+      areaMm2 += addRing(xTransitionEnd + straightH1, -offset);
+      areaMm2 += addCylinder(straightH1, xTransitionEnd + straightH1 / 2, -offset);
+      areaMm2 += addCylinder(straightA, xRightRing + straightA / 2, -offset);
+
+      if (includeCaps) {
+        const leftCap = orientedCircleCapGeometry(radius, new THREE.Vector3(xLeftEnd, 0, 0), new THREE.Vector3(-1, 0, 0), segments);
+        const rightCap = orientedCircleCapGeometry(radius, new THREE.Vector3(xRightEnd, 0, -offset), new THREE.Vector3(1, 0, 0), segments);
+        group.add(meshFromGeometry(leftCap, materialCaps));
+        group.add(meshFromGeometry(rightCap, materialCaps));
+        areaMm2 += geometryArea(leftCap) + geometryArea(rightCap);
       }
 
       return finishProduct(group, areaMm2);
     }
 
-    function buildRoundOffsetAssembly(p, includeCaps) {
-      const theta = -degToRad(p.angle);
-      const group = new THREE.Group();
-      const elbow1 = roundElbowGeometry(p.radius, p.diameter / 2, theta, 64, 24, false);
-      const elbow2 = roundElbowGeometry(p.radius, p.diameter / 2, theta, 64, 24, false);
-      group.add(meshFromGeometry(elbow1.side, materialSurface));
-      const elbowMesh2 = meshFromGeometry(elbow2.side, materialSurface);
-      elbowMesh2.rotation.y = Math.PI;
-      elbowMesh2.position.z = p.length + p.radius;
-      group.add(elbowMesh2);
-      const duct = new THREE.CylinderGeometry(p.diameter / 2, p.diameter / 2, p.length, 64, 1, true);
-      duct.rotateX(Math.PI / 2);
-      duct.translate(0, 0, p.length / 2);
-      group.add(meshFromGeometry(duct, materialSurface));
-      const areaMm2 = 2 * Math.PI * p.diameter * p.radius * theta + Math.PI * p.diameter * p.length;
-      return finishProduct(group, areaMm2);
+    function roundOffsetLoftGeometry(length, radius, startOffsetZ, endOffsetZ, radialSegments, lengthSegments) {
+      const vertices = [];
+      const indices = [];
+      const getIndex = (ix, i) => ix * radialSegments + ((i % radialSegments) + radialSegments) % radialSegments;
+
+      for (let ix = 0; ix <= lengthSegments; ix += 1) {
+        const k = ix / Math.max(lengthSegments, 1);
+        const x = k * length;
+        const centerZ = startOffsetZ + (endOffsetZ - startOffsetZ) * k;
+        for (let i = 0; i < radialSegments; i += 1) {
+          const angle = Math.PI * 2 * i / radialSegments;
+          vertices.push(x, radius * Math.cos(angle), centerZ + radius * Math.sin(angle));
+        }
+      }
+
+      for (let ix = 0; ix < lengthSegments; ix += 1) {
+        for (let i = 0; i < radialSegments; i += 1) {
+          const a = getIndex(ix, i);
+          const b = getIndex(ix + 1, i);
+          const c = getIndex(ix + 1, i + 1);
+          const d = getIndex(ix, i + 1);
+          indices.push(a, b, c, a, c, d);
+        }
+      }
+
+      return indexedGeometry(vertices, indices);
     }
 
     function buildRectOffsetAssembly(p, includeCaps) {
-      const theta = degToRad(p.angle);
+      const height = Math.max(1, p.heightA ?? p.height ?? 320);
+      const width = Math.max(1, p.widthB ?? p.width ?? 520);
+      const offset = Math.max(0, p.offsetT || 0);
+      const length = Math.max(1, p.length);
+      const maxStraight = Math.max(20, length * 0.45);
+      const straightH = Math.min(Math.max(0, p.straightH || 0), maxStraight);
+      const straightH1 = Math.min(Math.max(0, p.straightH1 || 0), maxStraight);
+      const topLeft = height / 2;
+      const bottomLeft = -height / 2;
+      const topRight = -offset + height / 2;
+      const bottomRight = -offset - height / 2;
+      const profile = [
+        { x: 0, z: topLeft },
+        { x: straightH, z: topLeft },
+        { x: length - straightH1, z: topRight },
+        { x: length, z: topRight },
+        { x: length, z: bottomRight },
+        { x: length - straightH, z: bottomRight },
+        { x: straightH1, z: bottomLeft },
+        { x: 0, z: bottomLeft }
+      ];
       const group = new THREE.Group();
-      const elbow1 = rectElbowGeometry(p.width, p.height, p.radius, theta, 64, false);
-      const elbow2 = rectElbowGeometry(p.width, p.height, p.radius, theta, 64, false);
-      group.add(meshFromGeometry(elbow1.side, materialSurface));
-      const elbowMesh2 = meshFromGeometry(elbow2.side, materialSurface);
-      elbowMesh2.rotation.y = Math.PI;
-      elbowMesh2.position.z = p.length + p.radius;
-      group.add(elbowMesh2);
-      const duct = meshFromGeometry(rectTubeGeometry(p.width, p.height, p.length), materialSurface);
-      duct.position.z = p.length / 2;
-      group.add(duct);
-      const areaMm2 = 2 * 2 * (p.width + p.height) * p.radius * theta + 2 * (p.width + p.height) * p.length;
+      const shellGeometry = rectangularOffsetDuctGeometry(profile, width);
+      group.add(meshFromGeometry(shellGeometry, materialSurface));
+      let areaMm2 = geometryArea(shellGeometry);
+
+      if (includeCaps) {
+        const leftCap = rectangularOffsetEndCapGeometry(0, height, width, 0, -1);
+        const rightCap = rectangularOffsetEndCapGeometry(length, height, width, -offset, 1);
+        group.add(meshFromGeometry(leftCap, materialCaps));
+        group.add(meshFromGeometry(rightCap, materialCaps));
+        areaMm2 += geometryArea(leftCap) + geometryArea(rightCap);
+      }
+
       return finishProduct(group, areaMm2);
+    }
+
+    function rectangularOffsetDuctGeometry(profile, width) {
+      const vertices = [];
+      const indices = [];
+      const yFront = -width / 2;
+      const yBack = width / 2;
+      const front = [];
+      const back = [];
+      const addVertex = (x, y, z) => {
+        vertices.push(x, y, z);
+        return vertices.length / 3 - 1;
+      };
+
+      profile.forEach((point) => {
+        front.push(addVertex(point.x, yFront, point.z));
+        back.push(addVertex(point.x, yBack, point.z));
+      });
+
+      const triangles = THREE.ShapeUtils.triangulateShape(
+        profile.map((point) => new THREE.Vector2(point.x, point.z)),
+        []
+      );
+      triangles.forEach(([a, b, c]) => {
+        indices.push(front[c], front[b], front[a]);
+        indices.push(back[a], back[b], back[c]);
+      });
+
+      const maxX = Math.max(...profile.map((point) => point.x));
+      for (let i = 0; i < profile.length; i += 1) {
+        const next = (i + 1) % profile.length;
+        const a = profile[i];
+        const b = profile[next];
+        const isLeftEnd = Math.abs(a.x) < 1e-6 && Math.abs(b.x) < 1e-6;
+        const isRightEnd = Math.abs(a.x - maxX) < 1e-6 && Math.abs(b.x - maxX) < 1e-6;
+        if (isLeftEnd || isRightEnd) continue;
+        indices.push(front[i], back[i], back[next], front[i], back[next], front[next]);
+      }
+
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectangularOffsetEndCapGeometry(x, height, width, centerZ, direction) {
+      const halfWidth = width / 2;
+      const halfHeight = height / 2;
+      const vertices = [
+        x, -halfWidth, centerZ - halfHeight,
+        x, halfWidth, centerZ - halfHeight,
+        x, halfWidth, centerZ + halfHeight,
+        x, -halfWidth, centerZ + halfHeight
+      ];
+      const indices = direction > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      return indexedGeometry(vertices, indices);
     }
 
     function buildRectBracket(p, includeCaps) {
@@ -2116,14 +3660,25 @@ function validate(typeKey, params) {
     }
 
     function finishProduct(group, areaMm2) {
+      const triangulatedAreaMm2 = triangulatedSurfaceArea(group);
       addEdges(group);
       centerGroup(group);
       const size = getModelSize(group);
       return {
         group,
-        areaMm2,
+        areaMm2: triangulatedAreaMm2 > 0 ? triangulatedAreaMm2 : areaMm2,
         boundsText: formatSize(size)
       };
+    }
+
+    function triangulatedSurfaceArea(group) {
+      let area = 0;
+      group.traverse((child) => {
+        if (!child.isMesh) return;
+        if (child.material !== materialSurface && child.material !== materialCaps) return;
+        area += geometryArea(child.geometry);
+      });
+      return area;
     }
 
     function meshFromGeometry(geometry, material) {
@@ -2136,6 +3691,28 @@ function validate(typeKey, params) {
 
     function rectTubeGeometry(width, height, length) {
       return rectTransitionGeometry(width, height, width, height, length);
+    }
+
+    function rectTubeWithoutTopGeometry(width, height, length) {
+      const w = width / 2;
+      const h = height / 2;
+      const l = length / 2;
+      const vertices = [
+        -w, -h, -l,
+         w, -h, -l,
+         w, -h,  l,
+        -w, -h,  l,
+        -w,  h, -l,
+         w,  h, -l,
+         w,  h,  l,
+        -w,  h,  l
+      ];
+      const indices = [
+        0, 1, 2, 0, 2, 3,
+        1, 5, 6, 1, 6, 2,
+        0, 3, 7, 0, 7, 4
+      ];
+      return indexedGeometry(vertices, indices);
     }
 
     function openSlotBoxGeometry(length, height, depth) {
@@ -2763,11 +4340,12 @@ function validate(typeKey, params) {
       return indexedGeometry(vertices, indices);
     }
 
-    function rectLHalfGeometry(width, leg, length) {
+    function rectLHalfGeometry(width, leg, length, sideHeight) {
       const w = width / 2;
       const h = leg / 2;
       const z1 = -length / 2;
       const z2 = length / 2;
+      const side = Math.max(leg, sideHeight);
       const vertices = [
         -w, -h, z1,
          w, -h, z1,
@@ -2778,12 +4356,12 @@ function validate(typeKey, params) {
          w,  h, z2,
         -w,  h, z2,
         -w, -h, z1,
-        -w,  w, z1,
-        -w + leg, w, z1,
+        -w,  side, z1,
+        -w + leg, side, z1,
         -w + leg, -h, z1,
         -w, -h, z2,
-        -w,  w, z2,
-        -w + leg, w, z2,
+        -w,  side, z2,
+        -w + leg, side, z2,
         -w + leg, -h, z2
       ];
       const indices = [
@@ -2816,6 +4394,170 @@ function validate(typeKey, params) {
         2, 3, 7, 2, 7, 6,
         3, 0, 4, 3, 4, 7
       ];
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectOffsetReducerProfile(height, width, centerY, centerZ) {
+      return [
+        { y: centerY + height / 2, z: centerZ - width / 2 },
+        { y: centerY + height / 2, z: centerZ + width / 2 },
+        { y: centerY - height / 2, z: centerZ + width / 2 },
+        { y: centerY - height / 2, z: centerZ - width / 2 }
+      ];
+    }
+
+    function rectOffsetReducerShellGeometry(rings) {
+      const vertices = [];
+      const indices = [];
+      rings.forEach((ring) => {
+        ring.profile.forEach((point) => {
+          vertices.push(ring.x, point.y, point.z);
+        });
+      });
+      for (let ringIndex = 0; ringIndex < rings.length - 1; ringIndex += 1) {
+        const start = ringIndex * 4;
+        const end = start + 4;
+        for (let i = 0; i < 4; i += 1) {
+          const next = (i + 1) % 4;
+          indices.push(start + i, start + next, end + next, start + i, end + next, end + i);
+        }
+      }
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectReducerTypeInletProfile(height, width) {
+      return [
+        { y: height / 2, z: -width / 2 },
+        { y: height / 2, z: width / 2 },
+        { y: -height / 2, z: width / 2 },
+        { y: -height / 2, z: -width / 2 }
+      ];
+    }
+
+    function rectReducerTypeOutletProfile(type, heightIn, widthIn, heightOut, widthOut) {
+      if (type === 1) {
+        return [
+          { y: heightIn / 2, z: -widthIn / 2 },
+          { y: heightIn / 2, z: -widthIn / 2 + widthOut },
+          { y: heightIn / 2 - heightOut, z: -widthIn / 2 + widthOut },
+          { y: heightIn / 2 - heightOut, z: -widthIn / 2 }
+        ];
+      }
+      if (type === 2) {
+        return [
+          { y: heightIn / 2, z: -widthOut / 2 },
+          { y: heightIn / 2, z: widthOut / 2 },
+          { y: heightIn / 2 - heightOut, z: widthOut / 2 },
+          { y: heightIn / 2 - heightOut, z: -widthOut / 2 }
+        ];
+      }
+      if (type === 3) {
+        return [
+          { y: heightIn / 2, z: widthIn / 2 - widthOut },
+          { y: heightIn / 2, z: widthIn / 2 },
+          { y: heightIn / 2 - heightOut, z: widthIn / 2 },
+          { y: heightIn / 2 - heightOut, z: widthIn / 2 - widthOut }
+        ];
+      }
+      return [
+        { y: heightOut / 2, z: -widthOut / 2 },
+        { y: heightOut / 2, z: widthOut / 2 },
+        { y: -heightOut / 2, z: widthOut / 2 },
+        { y: -heightOut / 2, z: -widthOut / 2 }
+      ];
+    }
+
+    function rectReducerTypeSectionGeometry(xStart, xEnd, startProfile, endProfile) {
+      const vertices = [];
+      const indices = [];
+      for (let i = 0; i < 4; i += 1) {
+        vertices.push(xStart, startProfile[i].y, startProfile[i].z);
+      }
+      for (let i = 0; i < 4; i += 1) {
+        vertices.push(xEnd, endProfile[i].y, endProfile[i].z);
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const next = (i + 1) % 4;
+        const a = i;
+        const b = next;
+        const c = next + 4;
+        const d = i + 4;
+        indices.push(a, b, c, a, c, d);
+      }
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectReducerTypeCapGeometry(x, profile, direction) {
+      const vertices = [];
+      profile.forEach((point) => vertices.push(x, point.y, point.z));
+      const indices = direction > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectToRoundRectProfile(height, width, segments) {
+      const points = [];
+      const perSide = Math.max(1, Math.floor(segments / 4));
+      for (let i = 0; i < perSide; i += 1) points.push({ z: -width / 2 + width * (i / perSide), y: height / 2 });
+      for (let i = 0; i < perSide; i += 1) points.push({ z: width / 2, y: height / 2 - height * (i / perSide) });
+      for (let i = 0; i < perSide; i += 1) points.push({ z: width / 2 - width * (i / perSide), y: -height / 2 });
+      for (let i = 0; i < perSide; i += 1) points.push({ z: -width / 2, y: -height / 2 + height * (i / perSide) });
+      return points;
+    }
+
+    function rectToRoundCircleCenter(type, height, width, radius) {
+      if (type === 1) return { y: height / 2 - radius, z: -width / 2 + radius };
+      if (type === 2) return { y: height / 2 - radius, z: 0 };
+      if (type === 3) return { y: height / 2 - radius, z: width / 2 - radius };
+      return { y: 0, z: 0 };
+    }
+
+    function rectToRoundCircleProfile(radius, centerY, centerZ, segments) {
+      const points = [];
+      const startAngle = Math.PI * 0.75;
+      for (let i = 0; i < segments; i += 1) {
+        const angle = startAngle - (i / segments) * Math.PI * 2;
+        points.push({
+          y: centerY + radius * Math.sin(angle),
+          z: centerZ + radius * Math.cos(angle)
+        });
+      }
+      return points;
+    }
+
+    function rectToRoundRingsGeometry(rings, segments) {
+      const vertices = [];
+      const indices = [];
+      rings.forEach((ring) => {
+        ring.profile.forEach((point) => vertices.push(ring.x, point.y, point.z));
+      });
+      for (let ring = 0; ring < rings.length - 1; ring += 1) {
+        const row = ring * segments;
+        const nextRow = (ring + 1) * segments;
+        for (let i = 0; i < segments; i += 1) {
+          const next = (i + 1) % segments;
+          const a = row + i;
+          const b = row + next;
+          const c = nextRow + next;
+          const d = nextRow + i;
+          indices.push(a, b, c, a, c, d);
+        }
+      }
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectToRoundProfileCapGeometry(x, profile, direction) {
+      const vertices = [];
+      const shapePoints = profile.map((point) => new THREE.Vector2(point.z, point.y));
+      const triangles = THREE.ShapeUtils.triangulateShape(shapePoints, []);
+      profile.forEach((point) => vertices.push(x, point.y, point.z));
+      const indices = [];
+      triangles.forEach(([a, b, c]) => {
+        if (direction > 0) {
+          indices.push(a, b, c);
+        } else {
+          indices.push(a, c, b);
+        }
+      });
       return indexedGeometry(vertices, indices);
     }
 
@@ -3446,94 +5188,212 @@ function validate(typeKey, params) {
       return { side: indexedGeometry(vertices, indices), caps };
     }
 
-    function rectTransitionElbowGeometry(sizeA, sizeA1, sizeB, radius, theta, steps, centerYOffset = 0) {
+    function rectElbowUnifiedGeometry(width, depth, innerRadiusValue, theta, steps, includeCaps, inletExtension = 0, outletExtension = 0) {
       const vertices = [];
       const indices = [];
-      const halfB = sizeB / 2;
-      const safeR = Math.max(1, radius);
+      const halfDepth = depth / 2;
+      const innerRadius = Math.max(1, innerRadiusValue);
+      const outerRadius = innerRadius + width;
       const safeSteps = Math.max(8, Math.floor(steps));
-
-      const innerNegZ = [];
-      const innerPosZ = [];
-      const outerNegZ = [];
-      const outerPosZ = [];
-
-      const pushVertex = (x, y, z) => {
-        const idx = vertices.length / 3;
-        vertices.push(x, y, z);
-        return idx;
-      };
-
-      const addQuad = (a, b, c, d) => {
-        indices.push(a, b, c, a, c, d);
+      const safeL = Math.max(0, inletExtension);
+      const safeH = Math.max(0, outletExtension);
+      const sections = [];
+      const addSection = (innerX, innerY, outerX, outerY) => {
+        const last = sections[sections.length - 1];
+        if (
+          last
+          && Math.abs(last.innerX - innerX) < 1e-6
+          && Math.abs(last.innerY - innerY) < 1e-6
+          && Math.abs(last.outerX - outerX) < 1e-6
+          && Math.abs(last.outerY - outerY) < 1e-6
+        ) {
+          return;
+        }
+        sections.push({ innerX, innerY, outerX, outerY });
       };
 
       for (let i = 0; i <= safeSteps; i += 1) {
-        const t = i / safeSteps;
-        const u = theta * t;
+        const u = theta * (1 - i / safeSteps);
         const cosU = Math.cos(u);
         const sinU = Math.sin(u);
-        const thickness = Math.max(1, sizeA + (sizeA1 - sizeA) * t);
+        const innerX = innerRadius * cosU;
+        const innerY = safeH + innerRadius * sinU;
+        const outerX = outerRadius * cosU;
+        const outerY = safeH + outerRadius * sinU;
 
-        const innerX = safeR * cosU;
-        const innerY = centerYOffset + safeR * sinU;
-        const outerX = (safeR + thickness) * cosU;
-        const outerY = centerYOffset + (safeR + thickness) * sinU;
-
-        innerNegZ.push(pushVertex(innerX, innerY, -halfB));
-        innerPosZ.push(pushVertex(innerX, innerY, halfB));
-        outerNegZ.push(pushVertex(outerX, outerY, -halfB));
-        outerPosZ.push(pushVertex(outerX, outerY, halfB));
+        if (i === 0 && safeL > 0) {
+          const backX = -Math.sin(theta) * safeL;
+          const backY = Math.cos(theta) * safeL;
+          addSection(innerX + backX, innerY + backY, outerX + backX, outerY + backY);
+        }
+        addSection(innerX, innerY, outerX, outerY);
+        if (i === safeSteps && safeH > 0) {
+          addSection(innerX, innerY - safeH, outerX, outerY - safeH);
+        }
       }
 
-      for (let i = 0; i < safeSteps; i += 1) {
-        const n = i + 1;
-        // Внутренняя поверхность
-        addQuad(innerNegZ[i], innerNegZ[n], innerPosZ[n], innerPosZ[i]);
-        // Наружная поверхность
-        addQuad(outerNegZ[i], outerPosZ[i], outerPosZ[n], outerNegZ[n]);
-        // Боковина по +Z
-        addQuad(innerPosZ[i], innerPosZ[n], outerPosZ[n], outerPosZ[i]);
-        // Боковина по -Z
-        addQuad(innerNegZ[i], outerNegZ[i], outerNegZ[n], innerNegZ[n]);
+      sections.forEach((section) => {
+        vertices.push(
+          section.innerX, section.innerY, -halfDepth,
+          section.outerX, section.outerY, -halfDepth,
+          section.outerX, section.outerY, halfDepth,
+          section.innerX, section.innerY, halfDepth
+        );
+      });
+
+      for (let i = 0; i < sections.length - 1; i += 1) {
+        for (let j = 0; j < 4; j += 1) {
+          const a = i * 4 + j;
+          const b = i * 4 + (j + 1) % 4;
+          const c = (i + 1) * 4 + (j + 1) % 4;
+          const d = (i + 1) * 4 + j;
+          indices.push(a, b, c, a, c, d);
+        }
       }
 
+      const first = sections[0];
+      const last = sections[sections.length - 1];
+
+      const caps = includeCaps ? [
+        rectElbowUnifiedSectionCapGeometry(first, depth, -1),
+        rectElbowUnifiedSectionCapGeometry(last, depth, 1)
+      ] : [];
+
+      return { side: indexedGeometry(vertices, indices), caps };
+    }
+
+    function rectElbowShelfGeometry(width, depth, h1, h2, theta, steps, includeCaps) {
+      const halfDepth = depth / 2;
+      const safeTheta = Math.min(Math.max(theta, degToRad(1)), degToRad(179));
+      const safeSteps = Math.max(8, Math.floor(steps));
+      const extIn = Math.max(0, h1);
+      const extOut = Math.max(0, h2);
+      const sections = [];
+      const addSection = (innerX, innerY, outerX, outerY) => {
+        const last = sections[sections.length - 1];
+        if (
+          last
+          && Math.abs(last.innerX - innerX) < 1e-6
+          && Math.abs(last.innerY - innerY) < 1e-6
+          && Math.abs(last.outerX - outerX) < 1e-6
+          && Math.abs(last.outerY - outerY) < 1e-6
+        ) {
+          return;
+        }
+        sections.push({ innerX, innerY, outerX, outerY });
+      };
+
+      if (extIn > 0) addSection(-extIn, 0, -extIn, width);
+      addSection(0, 0, 0, width);
+
+      for (let i = 1; i <= safeSteps; i += 1) {
+        const phi = safeTheta * i / safeSteps;
+        addSection(0, 0, width * Math.sin(phi), width * Math.cos(phi));
+      }
+
+      if (extOut > 0) {
+        addSection(
+          extOut * Math.cos(safeTheta),
+          -extOut * Math.sin(safeTheta),
+          width * Math.sin(safeTheta) + extOut * Math.cos(safeTheta),
+          width * Math.cos(safeTheta) - extOut * Math.sin(safeTheta)
+        );
+      }
+
+      // Keep the outlet bottom anchor fixed at (A, 0): the left side moves as angle changes.
+      const end = sections[sections.length - 1];
+      const shiftX = width - end.outerX;
+      const shiftY = -end.outerY;
+      sections.forEach((section) => {
+        section.innerX += shiftX;
+        section.outerX += shiftX;
+        section.innerY += shiftY;
+        section.outerY += shiftY;
+      });
+
+      // Mirror profile around fixed outlet axis so angle changes move the inlet side.
+      sections.forEach((section) => {
+        section.innerX = 2 * width - section.innerX;
+        section.outerX = 2 * width - section.outerX;
+      });
+
+      const vertices = [];
+      const indices = [];
+      sections.forEach((section) => {
+        vertices.push(
+          section.innerX, section.innerY, halfDepth,
+          section.outerX, section.outerY, halfDepth,
+          section.outerX, section.outerY, -halfDepth,
+          section.innerX, section.innerY, -halfDepth
+        );
+      });
+
+      for (let i = 0; i < sections.length - 1; i += 1) {
+        const curr = i * 4;
+        const next = (i + 1) * 4;
+        const P0 = curr + 0, P1 = curr + 1, P2 = curr + 2, P3 = curr + 3;
+        const N0 = next + 0, N1 = next + 1, N2 = next + 2, N3 = next + 3;
+
+        indices.push(P0, N0, P1, N0, N1, P1);
+        indices.push(P3, P2, N3, N3, P2, N2);
+        indices.push(P1, N1, P2, N1, N2, P2);
+
+        const dx = sections[i + 1].innerX - sections[i].innerX;
+        const dy = sections[i + 1].innerY - sections[i].innerY;
+        if (dx * dx + dy * dy > 1e-8) {
+          indices.push(P0, P3, N0, N0, P3, N3);
+        }
+      }
+
+      const caps = includeCaps ? [
+        rectElbowUnifiedSectionCapGeometry(sections[0], depth, -1),
+        rectElbowUnifiedSectionCapGeometry(sections[sections.length - 1], depth, 1)
+      ] : [];
+
+      return { side: indexedGeometry(vertices, indices), caps };
+    }
+
+    function rectElbowShelfSideGeometry(outerPath, innerPath, z, reverseWinding) {
+      const vertices = [];
+      const indices = [];
+      const outline = [
+        ...innerPath,
+        ...outerPath.slice().reverse()
+      ];
+      const triangles = THREE.ShapeUtils.triangulateShape(outline, []);
+      outline.forEach((point) => vertices.push(point.x, point.y, z));
+      triangles.forEach(([a, b, c]) => {
+        if (reverseWinding) {
+          indices.push(a, c, b);
+        } else {
+          indices.push(a, b, c);
+        }
+      });
       return indexedGeometry(vertices, indices);
     }
 
-    function rectTransitionElbowInternalShelvesGeometry(radius, sizeB, shelfH, shelfL) {
-      const h = Math.max(0, shelfH);
-      const l = Math.max(0, shelfL);
-      const halfB = sizeB / 2;
-      const xRight = Math.max(1, radius);
-      const xLeft = Math.max(0, xRight - h);
-      const yTop = 0;
-      const yBottom = -l;
-      const vertices = [
-        xLeft, yTop, -halfB,
-        xRight, yTop, -halfB,
-        xRight, yTop,  halfB,
-        xLeft, yTop,  halfB,
-        xRight, yBottom, -halfB,
-        xRight, yBottom,  halfB
-      ];
-      const indices = [
-        0, 1, 2, 0, 2, 3,
-        1, 4, 5, 1, 5, 2
-      ];
-      return indexedGeometry(vertices, indices);
+    function rectElbowRadiusBySketch(h1, h2, h, angleDeg) {
+      const minH = Math.min(h1, h2);
+      const base = minH - 30;
+      const angleRad = angleDeg / 180 * Math.PI;
+      if (!Number.isFinite(base) || base <= 0 || !Number.isFinite(angleRad) || angleRad <= 0) {
+        return NaN;
+      }
+      if (Math.abs(angleDeg - 90) < 1e-9) {
+        return base;
+      }
+      if (angleDeg < 90) {
+        const numerator = 2 * base * base - 2 * base * base * Math.cos((180 - angleDeg) / 180 * Math.PI);
+        const denominator = 2 * Math.sin(angleDeg / 2 / 180 * Math.PI);
+        if (numerator < 0 || Math.abs(denominator) < 1e-9) return NaN;
+        return Math.sqrt(numerator) / denominator;
+      }
+      const denominator = Math.tan(angleDeg / 2 / 180 * Math.PI);
+      if (Math.abs(denominator) < 1e-9) return NaN;
+      return h1 - h / denominator;
     }
 
-    function transitionElbowRadiusBySketch(h1, h2, angleDeg) {
-      const base = Math.max(1, Math.min(h1, h2) - 30);
-      if (Math.abs(angleDeg - 90) < 1e-6) return base;
-      const angle = degToRad(angleDeg);
-      const numerator = Math.sqrt(
-        Math.max(0, 2 * base * base - 2 * base * base * Math.cos(Math.PI - angle))
-      );
-      const denominator = 2 * Math.max(Math.sin(angle / 2), 1e-6);
-      return numerator / denominator;
-    }
+
 
     function rectTubeAlongDirection(width, height, length, origin, direction) {
       const geometry = rectTubeGeometry(width, height, length);
@@ -3563,6 +5423,34 @@ function validate(typeKey, params) {
           .add(new THREE.Vector3(0, yOffset, 0));
         vertices.push(point.x, point.y, point.z);
       });
+      const indices = direction > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectElbowUnifiedCapGeometry(width, depth, radius, u, direction) {
+      const cosU = Math.cos(u);
+      const sinU = Math.sin(u);
+      const halfDepth = depth / 2;
+      const innerRadius = Math.max(1, radius - width / 2);
+      const outerRadius = Math.max(innerRadius + 1, radius + width / 2);
+      const vertices = [
+        innerRadius * cosU, innerRadius * sinU, -halfDepth,
+        outerRadius * cosU, outerRadius * sinU, -halfDepth,
+        outerRadius * cosU, outerRadius * sinU, halfDepth,
+        innerRadius * cosU, innerRadius * sinU, halfDepth
+      ];
+      const indices = direction > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      return indexedGeometry(vertices, indices);
+    }
+
+    function rectElbowUnifiedSectionCapGeometry(section, depth, direction) {
+      const halfDepth = depth / 2;
+      const vertices = [
+        section.innerX, section.innerY, -halfDepth,
+        section.outerX, section.outerY, -halfDepth,
+        section.outerX, section.outerY, halfDepth,
+        section.innerX, section.innerY, halfDepth
+      ];
       const indices = direction > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
       return indexedGeometry(vertices, indices);
     }
@@ -3742,10 +5630,17 @@ function validate(typeKey, params) {
       const ac = new THREE.Vector3();
       let area = 0;
 
-      for (let i = 0; i < index.count; i += 3) {
-        a.fromBufferAttribute(position, index.getX(i));
-        b.fromBufferAttribute(position, index.getX(i + 1));
-        c.fromBufferAttribute(position, index.getX(i + 2));
+      const triangleCount = index ? index.count : position.count;
+      for (let i = 0; i < triangleCount; i += 3) {
+        if (index) {
+          a.fromBufferAttribute(position, index.getX(i));
+          b.fromBufferAttribute(position, index.getX(i + 1));
+          c.fromBufferAttribute(position, index.getX(i + 2));
+        } else {
+          a.fromBufferAttribute(position, i);
+          b.fromBufferAttribute(position, i + 1);
+          c.fromBufferAttribute(position, i + 2);
+        }
         ab.subVectors(b, a);
         ac.subVectors(c, a);
         area += ab.cross(ac).length() / 2;

@@ -3,13 +3,11 @@
 export function createDomBindings(doc) {
   return {
     productType: doc.getElementById("productType"),
+    productSearch: doc.getElementById("productSearch"),
     paramGrid: doc.getElementById("paramGrid"),
-    includeCaps: doc.getElementById("includeCaps"),
-    sketchGallery: doc.getElementById("sketchGallery"),
     areaValue: doc.getElementById("areaValue"),
     topArea: doc.getElementById("topArea"),
     formulaValue: doc.getElementById("formulaValue"),
-    capsValue: doc.getElementById("capsValue"),
     status: doc.getElementById("status"),
     footerType: doc.getElementById("footerType"),
     footerSize: doc.getElementById("footerSize"),
@@ -21,44 +19,95 @@ export function createDomBindings(doc) {
     sideView: doc.getElementById("sideView"),
     topView: doc.getElementById("topView"),
     fitView: doc.getElementById("fitView"),
-    toggleEdges: doc.getElementById("toggleEdges")
+    toggleEdges: doc.getElementById("toggleEdges"),
+    toggleDimensions: doc.getElementById("toggleDimensions")
   };
 }
 
-export function createUiRuntime(dom, catalogGroups, sketchRows, productTypes) {
-  function initUi(onParamInput) {
-    catalogGroups.forEach((group) => {
+export function createUiRuntime(dom, productRegistry) {
+  function initUi(onParamInput, onProductSelect = null) {
+    renderProductOptions(productRegistry.listGroups(), productRegistry.defaultProductId);
+    dom.productType.value = productRegistry.defaultProductId;
+
+    dom.productSearch.addEventListener("input", () => {
+      const previousProductId = getSelectedProductId();
+      renderProductOptions(filterProductGroups(dom.productSearch.value), previousProductId);
+      if (getSelectedProductId() !== previousProductId && onProductSelect) {
+        onProductSelect();
+      }
+    });
+
+    dom.productSearch.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && onProductSelect) {
+        event.preventDefault();
+        onProductSelect();
+      }
+    });
+
+    renderParams(true, onParamInput);
+  }
+
+  function renderProductOptions(groups, selectedProductId) {
+    dom.productType.replaceChildren();
+    let hasSelectedProduct = false;
+
+    groups.forEach((group) => {
+      if (!group.items.length) return;
       const optgroup = document.createElement("optgroup");
       optgroup.label = group.label;
 
       group.items.forEach((item) => {
         const option = document.createElement("option");
         option.value = item.id;
-        option.textContent = item.label;
+        option.textContent = item.name;
+        if (item.id === selectedProductId) hasSelectedProduct = true;
         optgroup.appendChild(option);
       });
 
       dom.productType.appendChild(optgroup);
     });
-    dom.productType.value = "duct-round-straight";
-    renderParams(true, onParamInput);
+
+    if (!dom.productType.options.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "Ничего не найдено";
+      option.disabled = true;
+      dom.productType.appendChild(option);
+      return;
+    }
+
+    if (hasSelectedProduct) {
+      dom.productType.value = selectedProductId;
+    } else {
+      dom.productType.selectedIndex = 0;
+    }
+  }
+
+  function filterProductGroups(query) {
+    const normalizedQuery = normalizeSearchText(query);
+    if (!normalizedQuery) return productRegistry.listGroups();
+
+    return productRegistry.listGroups()
+      .map((group) => ({
+        label: group.label,
+        items: group.items.filter((item) => normalizeSearchText(item.name).includes(normalizedQuery))
+      }))
+      .filter((group) => group.items.length);
   }
 
   function renderParams(useDefaults = false, onParamInput = null) {
-    const catalogItem = getSelectedCatalogItem();
-    const type = getSelectedProductType();
+    const descriptor = getSelectedDescriptor();
     dom.paramGrid.replaceChildren();
-    renderSketches(catalogItem);
 
-    if (!type) {
+    if (!descriptor?.hasGeometry) {
       const placeholder = document.createElement("div");
       placeholder.className = "placeholder";
-      placeholder.textContent = catalogItem?.note ?? "Для этого изделия нужно добавить расчетную геометрию.";
+      placeholder.textContent = descriptor?.note ?? "Для этого изделия нужно добавить расчетную геометрию.";
       dom.paramGrid.appendChild(placeholder);
       return;
     }
 
-    type.params.forEach((param) => {
+    descriptor.parameters.forEach((param) => {
       const field = document.createElement("div");
       field.className = "field";
 
@@ -92,99 +141,21 @@ export function createUiRuntime(dom, catalogGroups, sketchRows, productTypes) {
     });
   }
 
-  function renderSketches(catalogItem) {
-    dom.sketchGallery.replaceChildren();
-
-    if (!catalogItem) {
-      dom.sketchGallery.appendChild(sketchPlaceholder("Эскиз не выбран."));
-      return;
-    }
-
-    const candidates = getSketchCandidates(catalogItem);
-    if (!candidates.length) {
-      dom.sketchGallery.appendChild(sketchPlaceholder("Для этого изделия эскиз не найден в индексе."));
-      return;
-    }
-
-    const empty = sketchPlaceholder("Эскиз загружается...");
-    dom.sketchGallery.appendChild(empty);
-
-    let pending = candidates.length;
-    let loaded = 0;
-
-    candidates.forEach((fileName) => {
-      const card = document.createElement("div");
-      card.className = "sketch-card";
-
-      const image = document.createElement("img");
-      image.alt = catalogItem.label;
-      image.loading = "lazy";
-      image.src = encodeURI(`эскизы/${fileName}`);
-
-      const caption = document.createElement("div");
-      caption.className = "sketch-caption";
-      caption.textContent = fileName;
-
-      image.addEventListener("load", () => {
-        loaded += 1;
-        card.style.display = "block";
-        empty.remove();
-      });
-
-      image.addEventListener("error", () => {
-        pending -= 1;
-        card.remove();
-        if (pending === 0 && loaded === 0) {
-          empty.textContent = "Эскиз не найден по ожидаемому имени файла.";
-        }
-      });
-
-      card.append(image, caption);
-      dom.sketchGallery.appendChild(card);
-    });
+  function normalizeSearchText(text) {
+    return String(text ?? "").toLocaleLowerCase("ru-RU").replace(/\s+/g, " ").trim();
   }
 
-  function sketchPlaceholder(text) {
-    const placeholder = document.createElement("div");
-    placeholder.className = "placeholder";
-    placeholder.textContent = text;
-    return placeholder;
+  function getSelectedProductId() {
+    return dom.productType.value;
   }
 
-  function getSketchCandidates(catalogItem) {
-    const row = sketchRows[catalogItem.id];
-    if (!row) return [];
-
-    const label = normalizeSketchLabel(catalogItem.label);
-    const suffixes = ["", ".1", ".2", ".3", ".4", ".5", ".6"];
-    const extensions = ["jpg", "png", "jpeg"];
-    const candidates = [];
-
-    suffixes.forEach((suffix) => {
-      extensions.forEach((extension) => {
-        candidates.push(`${row}${suffix}_${label}.${extension}`);
-      });
-    });
-
-    return candidates;
+  function setSelectedProductId(productId) {
+    if (!productRegistry.hasDescriptor(productId)) return;
+    dom.productType.value = productId;
   }
 
-  function normalizeSketchLabel(label) {
-    return label.replace(/[\"]/g, "").replace(/\s+/g, " ").trim();
-  }
-
-  function getSelectedCatalogItem() {
-    const selectedId = dom.productType.value;
-    for (const group of catalogGroups) {
-      const item = group.items.find((entry) => entry.id === selectedId);
-      if (item) return item;
-    }
-    return null;
-  }
-
-  function getSelectedProductType() {
-    const catalogItem = getSelectedCatalogItem();
-    return catalogItem?.template ? productTypes[catalogItem.template] : null;
+  function getSelectedDescriptor() {
+    return productRegistry.getDescriptor(getSelectedProductId());
   }
 
   function getStoredParam(key) {
@@ -204,7 +175,7 @@ export function createUiRuntime(dom, catalogGroups, sketchRows, productTypes) {
     if (areaMm2 == null) {
       dom.areaValue.textContent = "0,000 м²";
       dom.topArea.textContent = "0,000 м²";
-      dom.formulaValue.textContent = type?.formula ?? "-";
+      if (dom.formulaValue) dom.formulaValue.textContent = type?.formula ?? "-";
       dom.footerType.textContent = type?.label ?? "-";
       dom.footerSize.textContent = "-";
       return;
@@ -224,8 +195,9 @@ export function createUiRuntime(dom, catalogGroups, sketchRows, productTypes) {
   return {
     initUi,
     renderParams,
-    getSelectedCatalogItem,
-    getSelectedProductType,
+    getSelectedProductId,
+    setSelectedProductId,
+    getSelectedDescriptor,
     readParams,
     setResult,
     setStatus

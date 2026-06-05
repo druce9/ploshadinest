@@ -1,0 +1,17 @@
+{
+  "name": "ploshadinest",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1"
+  },
+  "dependencies": {
+    "three": "^0.184.0",
+    "three-bvh-csg": "^0.0.18",
+    "three-mesh-bvh": "^0.9.10"
+  },
+  "devDependencies": {
+    "vite": "^8.0.12"
+  }
+}

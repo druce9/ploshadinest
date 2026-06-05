@@ -104,23 +104,25 @@
         params: [
           { key: "width", label: "Ширина A", unit: "мм", value: 500, min: 1 },
           { key: "height", label: "Высота B", unit: "мм", value: 300, min: 1 },
-          { key: "radius", label: "Радиус оси R", unit: "мм", value: 500, min: 1 },
-          { key: "angle", label: "Угол α", unit: "град", value: 90, min: 1, max: 180 }
+          { key: "h1", label: "H1 / нижнее удлинение", unit: "мм", value: 175, min: 31 },
+          { key: "h2", label: "H2 / верхнее удлинение", unit: "мм", value: 175, min: 31 },
+          { key: "angle", label: "Угол α", unit: "град", value: 90, min: 1, max: 179 },
+          { key: "shelfL", label: "Размер L / входное удлинение", unit: "мм", value: 30, min: 0 },
+          { key: "innerH", label: "Размер H / выходное удлинение", unit: "мм", value: 30, min: 0 },
+          { key: "execution", label: "Исполнение: 1 радиусное, 2 с полками", unit: "", value: 1, min: 1, max: 2 }
         ]
       },
-      rectTransitionElbow: {
-        label: "Отвод переход прямоугольный",
-        formula: "площадь триангуляции переходного отвода",
+      rectSkewElbow: {
+        label: "Отвод прямоугольный скошенный",
+        formula: "площадь триангуляции",
         params: [
-          { key: "sizeA", label: "Размер A", unit: "мм", value: 700, min: 1 },
-          { key: "sizeA1", label: "Размер A1", unit: "мм", value: 500, min: 1 },
-          { key: "sizeB", label: "Размер B (общий)", unit: "мм", value: 500, min: 1 },
-          { key: "h1", label: "Размер H1", unit: "мм", value: 280, min: 1 },
-          { key: "h2", label: "Размер H2", unit: "мм", value: 280, min: 1 },
-          { key: "shelfL", label: "Размер L", unit: "мм", value: 80, min: 0 },
-          { key: "innerH", label: "Размер H", unit: "мм", value: 40, min: 0 },
-          { key: "angle", label: "Угол", unit: "град", value: 90, min: 1, max: 179 },
-          { key: "execution", label: "Исполнение: 1 базовое, 2 с полками", unit: "", value: 1, min: 1, max: 2 }
+          { key: "width", label: "Ширина A", unit: "мм", value: 500, min: 1 },
+          { key: "height", label: "Высота B", unit: "мм", value: 300, min: 1 },
+          { key: "radius", label: "Радиус R", unit: "мм", value: 150, min: 0 },
+          { key: "h", label: "Участок H", unit: "мм", value: 100, min: 0 },
+          { key: "l", label: "Участок L", unit: "мм", value: 100, min: 0 },
+          { key: "angle1", label: "Угол 1", unit: "град", value: 90, min: 1, max: 179 },
+          { key: "angle2", label: "Угол 2", unit: "град", value: 45, min: 1, max: 89 }
         ]
       },
       roundReducer: {
@@ -129,18 +131,20 @@
         params: [
           { key: "diameter1", label: "Диаметр D1", unit: "мм", value: 400, min: 1 },
           { key: "diameter2", label: "Диаметр D2", unit: "мм", value: 250, min: 1 },
-          { key: "length", label: "Длина L", unit: "мм", value: 600, min: 1 }
+          { key: "length", label: "Длина L", unit: "мм", value: 600, min: 1 },
+          { key: "straightA", label: "Левый прямой участок A", unit: "мм", value: 60, min: 0 },
+          { key: "straightA1", label: "Правый прямой участок A1", unit: "мм", value: 60, min: 0 }
         ]
       },
       roundEccentricReducer: {
-        label: "Переход круглый смещенный",
+        label: "Переход круглый односторонний",
         formula: "площадь триангуляции",
         params: [
           { key: "diameter1", label: "Диаметр D1", unit: "мм", value: 400, min: 1 },
           { key: "diameter2", label: "Диаметр D2", unit: "мм", value: 250, min: 1 },
           { key: "length", label: "Длина L", unit: "мм", value: 600, min: 1 },
-          { key: "offsetX", label: "Смещение X", unit: "мм", value: 0, min: -100000 },
-          { key: "offsetY", label: "Смещение Y", unit: "мм", value: 0, min: -100000 }
+          { key: "straightA", label: "Левый прямой участок A", unit: "мм", value: 60, min: 0 },
+          { key: "straightA1", label: "Правый прямой участок A1", unit: "мм", value: 60, min: 0 }
         ]
       },
       rectReducer: {
@@ -156,15 +160,31 @@
       },
       rectOffsetReducer: {
         label: "Переход прямоугольный смещенный",
+        formula: "площадь триангуляции 4 граней с прямыми участками",
+        params: [
+          { key: "height1", label: "A высота входа", unit: "мм", value: 400, min: 1 },
+          { key: "width1", label: "B ширина входа", unit: "мм", value: 500, min: 1 },
+          { key: "height2", label: "A1 высота выхода", unit: "мм", value: 250, min: 1 },
+          { key: "width2", label: "B1 ширина выхода", unit: "мм", value: 300, min: 1 },
+          { key: "offsetA2", label: "A2 смещение по вертикали", unit: "мм", value: 75, min: -100000 },
+          { key: "offsetB2", label: "B2 смещение по горизонтали", unit: "мм", value: 100, min: -100000 },
+          { key: "length", label: "L общая длина", unit: "мм", value: 600, min: 1 },
+          { key: "straightH", label: "H прямой участок входа", unit: "мм", value: 100, min: 0 },
+          { key: "straightH1", label: "H1 прямой участок выхода", unit: "мм", value: 100, min: 0 }
+        ]
+      },
+      rectReducerTypes: {
+        label: "Переход прямоугольный тип 1-4",
         formula: "площадь триангуляции 4 граней",
         params: [
-          { key: "width1", label: "Ширина A", unit: "мм", value: 600, min: 1 },
-          { key: "height1", label: "Высота B", unit: "мм", value: 400, min: 1 },
-          { key: "width2", label: "Ширина A1", unit: "мм", value: 400, min: 1 },
-          { key: "height2", label: "Высота B1", unit: "мм", value: 250, min: 1 },
-          { key: "length", label: "Длина L", unit: "мм", value: 700, min: 1 },
-          { key: "offsetX", label: "Смещение X второго сечения", unit: "мм", value: 0, min: -100000 },
-          { key: "offsetY", label: "Смещение Y второго сечения", unit: "мм", value: 0, min: -100000 }
+          { key: "type", label: "Тип: 1 верх-лево, 2 верх-центр, 3 верх-право, 4 центр", unit: "", value: 1, min: 1, max: 4 },
+          { key: "width1", label: "Входная ширина B", unit: "мм", value: 500, min: 1 },
+          { key: "height1", label: "Входная высота A", unit: "мм", value: 400, min: 1 },
+          { key: "width2", label: "Выходная ширина B1", unit: "мм", value: 300, min: 1 },
+          { key: "height2", label: "Выходная высота A1", unit: "мм", value: 250, min: 1 },
+          { key: "length", label: "Общая длина L", unit: "мм", value: 600, min: 1 },
+          { key: "straightH", label: "Прямой участок входа H", unit: "мм", value: 100, min: 0 },
+          { key: "straightH1", label: "Прямой участок выхода H1", unit: "мм", value: 100, min: 0 }
         ]
       },
       roundRect: {
@@ -178,15 +198,30 @@
         ]
       },
       roundRectOffset: {
-        label: "Переход круг-прямоугольник смещенный",
+        label: "Переход прямоугольный на круглый смещенный",
+        formula: "площадь триангуляции с прямыми участками",
+        params: [
+          { key: "height", label: "A высота входа", unit: "мм", value: 400, min: 1 },
+          { key: "width", label: "B ширина входа", unit: "мм", value: 500, min: 1 },
+          { key: "diameter", label: "D диаметр выхода", unit: "мм", value: 250, min: 1 },
+          { key: "offsetA1", label: "A1 смещение по вертикали", unit: "мм", value: 75, min: -100000 },
+          { key: "offsetB1", label: "B1 смещение по горизонтали", unit: "мм", value: 125, min: -100000 },
+          { key: "length", label: "L общая длина", unit: "мм", value: 600, min: 1 },
+          { key: "straightH", label: "H прямой участок входа", unit: "мм", value: 100, min: 0 },
+          { key: "straightH1", label: "H1 прямой участок выхода", unit: "мм", value: 100, min: 0 }
+        ]
+      },
+      rectToRoundTypes: {
+        label: "Переход прямоугольный на круглый тип 1-4",
         formula: "площадь триангуляции",
         params: [
-          { key: "diameter", label: "Диаметр D", unit: "мм", value: 315, min: 1 },
-          { key: "width", label: "Ширина A", unit: "мм", value: 500, min: 1 },
-          { key: "height", label: "Высота B", unit: "мм", value: 300, min: 1 },
-          { key: "length", label: "Длина L", unit: "мм", value: 600, min: 1 },
-          { key: "offsetX", label: "Смещение X круглого сечения", unit: "мм", value: 0, min: -100000 },
-          { key: "offsetY", label: "Смещение Y круглого сечения", unit: "мм", value: 0, min: -100000 }
+          { key: "type", label: "Тип: 1 верх-лево, 2 верх-центр, 3 верх-право, 4 центр", unit: "", value: 1, min: 1, max: 4 },
+          { key: "width", label: "Ширина входа B", unit: "мм", value: 500, min: 1 },
+          { key: "height", label: "Высота входа A", unit: "мм", value: 400, min: 1 },
+          { key: "diameter", label: "Диаметр выхода D", unit: "мм", value: 315, min: 1 },
+          { key: "length", label: "Общая длина L", unit: "мм", value: 500, min: 1 },
+          { key: "straightH", label: "Прямой участок входа H", unit: "мм", value: 100, min: 0 },
+          { key: "straightH1", label: "Прямой участок выхода H1", unit: "мм", value: 100, min: 0 }
         ]
       },
       sandwichRoundDuct: {
@@ -544,38 +579,110 @@
           { key: "branchAngle", label: "Угол ответвления", unit: "град", value: 90, min: 15, max: 90 }
         ]
       },
+      roundSimpleTee: {
+        label: "Тройник круглый",
+        formula: "площадь триангуляции круглого тройника",
+        params: [
+          { key: "mainDiameter", label: "D диаметр основы", unit: "мм", value: 315, min: 1 },
+          { key: "centerLength", label: "L длина центра", unit: "мм", value: 400, min: 1 },
+          { key: "sideNeckA", label: "A боковые шейки", unit: "мм", value: 60, min: 0 },
+          { key: "branchDiameter", label: "D1 диаметр врезки", unit: "мм", value: 200, min: 1 },
+          { key: "branchHeightH", label: "H высота врезки", unit: "мм", value: 100, min: 0 },
+          { key: "branchNeckA1", label: "A1 шейка врезки", unit: "мм", value: 60, min: 0 }
+        ]
+      },
+      roundObliqueTee: {
+        label: "Тройник круглый косой",
+        formula: "площадь триангуляции косого круглого тройника",
+        params: [
+          { key: "mainDiameter", label: "D диаметр основы", unit: "мм", value: 315, min: 1 },
+          { key: "centerLength", label: "L длина центра", unit: "мм", value: 400, min: 1 },
+          { key: "sideNeckA", label: "A боковые шейки", unit: "мм", value: 60, min: 0 },
+          { key: "branchAngle", label: "Угол врезки", unit: "град", value: 45, min: 15, max: 90 },
+          { key: "branchDiameter", label: "D1 диаметр врезки", unit: "мм", value: 200, min: 1 },
+          { key: "branchHeightH", label: "H высота врезки", unit: "мм", value: 100, min: 0 },
+          { key: "branchNeckA1", label: "A1 шейка врезки", unit: "мм", value: 60, min: 0 }
+        ]
+      },
+      roundTransitionTee: {
+        label: "Тройник переход круглый",
+        formula: "площадь триангуляции переходного круглого тройника",
+        params: [
+          { key: "leftDiameter", label: "D левый диаметр", unit: "мм", value: 500, min: 1 },
+          { key: "rightDiameter", label: "D1 правый диаметр", unit: "мм", value: 380, min: 1 },
+          { key: "centerLength", label: "L длина центра", unit: "мм", value: 900, min: 1 },
+          { key: "sideNeckA", label: "A боковые шейки", unit: "мм", value: 90, min: 0 },
+          { key: "branchAngle", label: "Угол врезки", unit: "град", value: 42, min: 15, max: 90 },
+          { key: "branchDiameter", label: "D2 диаметр врезки", unit: "мм", value: 300, min: 1 },
+          { key: "branchHeightH", label: "H высота врезки", unit: "мм", value: 200, min: 0 },
+          { key: "branchNeckA1", label: "A1 шейка врезки", unit: "мм", value: 80, min: 0 }
+        ]
+      },
+      roundRectCenterTee: {
+        label: "Тройник круглый с прямоугольным центральным сечением",
+        formula: "площадь триангуляции круглой магистрали с прямоугольной врезкой",
+        params: [
+          { key: "mainDiameter", label: "D диаметр основы", unit: "мм", value: 315, min: 1 },
+          { key: "centerLength", label: "L длина центра", unit: "мм", value: 400, min: 1 },
+          { key: "sideNeckA", label: "A боковые шейки", unit: "мм", value: 60, min: 0 },
+          { key: "rectLengthA", label: "A длина врезки", unit: "мм", value: 220, min: 1 },
+          { key: "rectWidthB", label: "B ширина врезки", unit: "мм", value: 140, min: 1 },
+          { key: "branchHeightH", label: "H высота врезки", unit: "мм", value: 100, min: 0 },
+          { key: "offsetH1", label: "H1 смещение по длине", unit: "мм", value: 120, min: 0 },
+          { key: "offsetH2", label: "H2 смещение по ширине", unit: "мм", value: 40, min: 0 }
+        ]
+      },
+      roundCross: {
+        label: "Крестовина круглая",
+        formula: "площадь триангуляции круглой крестовины",
+        params: [
+          { key: "mainDiameter", label: "D диаметр основы", unit: "мм", value: 315, min: 1 },
+          { key: "centerLength", label: "L длина центра", unit: "мм", value: 400, min: 1 },
+          { key: "sideNeckA", label: "A боковые шейки", unit: "мм", value: 60, min: 0 },
+          { key: "topDiameter", label: "D1 диаметр верхний", unit: "мм", value: 200, min: 1 },
+          { key: "topHeightH", label: "H высота верхней врезки", unit: "мм", value: 100, min: 0 },
+          { key: "topNeckA1", label: "A1 шейка верхняя", unit: "мм", value: 60, min: 0 },
+          { key: "bottomDiameter", label: "D2 диаметр нижний", unit: "мм", value: 200, min: 1 },
+          { key: "bottomHeightH2", label: "H2 высота нижней врезки", unit: "мм", value: 100, min: 0 },
+          { key: "bottomNeckA2", label: "A2 шейка нижняя", unit: "мм", value: 60, min: 0 }
+        ]
+      },
       rectTee: {
         label: "Тройник прямоугольный",
-        formula: "сумма поверхностей коробов",
+        formula: "площадь CSG-оболочки прямоугольного тройника",
         params: [
-          { key: "mainWidth", label: "Ширина магистрали A", unit: "мм", value: 500, min: 1 },
-          { key: "mainHeight", label: "Высота магистрали B", unit: "мм", value: 300, min: 1 },
-          { key: "mainLength", label: "Длина магистрали L", unit: "мм", value: 800, min: 1 },
-          { key: "branchWidth", label: "Ширина ответвления A1", unit: "мм", value: 300, min: 1 },
-          { key: "branchHeight", label: "Высота ответвления B1", unit: "мм", value: 200, min: 1 },
-          { key: "branchLength", label: "Длина ответвления L1", unit: "мм", value: 400, min: 1 },
-          { key: "branchCount", label: "Количество ответвлений", unit: "шт", value: 1, min: 1, max: 3 }
+          { key: "lengthL", label: "L общая длина", unit: "мм", value: 600, min: 1 },
+          { key: "leftHeightA1", label: "A1 высота слева", unit: "мм", value: 200, min: 1 },
+          { key: "rightHeightA", label: "A высота справа", unit: "мм", value: 250, min: 1 },
+          { key: "depthB", label: "B глубина", unit: "мм", value: 300, min: 1 },
+          { key: "branchOffsetH1", label: "H1 отступ справа", unit: "мм", value: 150, min: 0 },
+          { key: "branchWidthA2", label: "A2 ширина врезки", unit: "мм", value: 200, min: 1 },
+          { key: "branchHeightH", label: "H высота врезки", unit: "мм", value: 150, min: 1 },
+          { key: "radiusR", label: "R радиус скругления", unit: "мм", value: 100, min: 0 }
         ]
       },
       roundOffsetAssembly: {
         label: "Утка круглая",
-        formula: "2 отвода + прямой участок",
+        formula: "площадь лофта круглого смещенного перехода",
         params: [
-          { key: "diameter", label: "Диаметр D", unit: "мм", value: 315, min: 1 },
-          { key: "radius", label: "Радиус отвода R", unit: "мм", value: 315, min: 1 },
-          { key: "angle", label: "Угол отвода α", unit: "град", value: 45, min: 1, max: 90 },
-          { key: "length", label: "Прямой участок L", unit: "мм", value: 400, min: 0 }
+          { key: "diameter", label: "D диаметр", unit: "мм", value: 600, min: 1 },
+          { key: "offsetT", label: "t смещение осей", unit: "мм", value: 170, min: -100000 },
+          { key: "straightA", label: "A концевой участок", unit: "мм", value: 90, min: 0 },
+          { key: "straightH", label: "H левый прямой участок", unit: "мм", value: 150, min: 0 },
+          { key: "length", label: "L длина перехода", unit: "мм", value: 850, min: 1 },
+          { key: "straightH1", label: "H1 правый прямой участок", unit: "мм", value: 150, min: 0 }
         ]
       },
       rectOffsetAssembly: {
         label: "Утка прямоугольная",
-        formula: "2 отвода + прямой участок",
+        formula: "площадь оболочки прямоугольного смещенного воздуховода",
         params: [
-          { key: "width", label: "Ширина A", unit: "мм", value: 500, min: 1 },
-          { key: "height", label: "Высота B", unit: "мм", value: 300, min: 1 },
-          { key: "radius", label: "Радиус отвода R", unit: "мм", value: 500, min: 1 },
-          { key: "angle", label: "Угол отвода α", unit: "град", value: 45, min: 1, max: 90 },
-          { key: "length", label: "Прямой участок L", unit: "мм", value: 400, min: 0 }
+          { key: "heightA", label: "A высота сечения", unit: "мм", value: 320, min: 1 },
+          { key: "widthB", label: "B ширина сечения", unit: "мм", value: 520, min: 1 },
+          { key: "offsetT", label: "t смещение осей", unit: "мм", value: 230, min: 0 },
+          { key: "length", label: "L общая длина", unit: "мм", value: 1100, min: 1 },
+          { key: "straightH", label: "H прямой участок", unit: "мм", value: 150, min: 0 },
+          { key: "straightH1", label: "H1 прямой участок", unit: "мм", value: 100, min: 0 }
         ]
       },
       rectBracket: {
@@ -600,7 +707,7 @@
           { id: "adapter-rect-parametric", label: "Адаптер прямоугольный параметрический", template: "adapterRectParametric", note: "Отверстия под круглые патрубки вычитаются из площади корпуса." },
           { id: "duct-round-straight", label: "Воздуховод круглый прямошовный", template: "roundDuct", forceOpenEnds: true },
           { id: "duct-round-skew", label: "Воздуховод круглый прямошовный со скосом", template: "roundSkewDuct", forceOpenEnds: true, note: "Считается точная боковая поверхность по триангуляции сетки, торцы открыты." },
-          { id: "duct-rect-l", label: "Воздуховод прямоугольный L-образный", template: "rectLDuct", forceOpenEnds: true, note: "Считается как обычный прямоугольный воздуховод: 4 боковые грани, без торцов." },
+          { id: "duct-rect-l", label: "Воздуховод прямоугольный L-образный", template: "rectLDuct", forceOpenEnds: true, hidden: true, note: "Считается как обычный прямоугольный воздуховод: 4 боковые грани, без торцов." },
           { id: "duct-rect-straight", label: "Воздуховод прямоугольный", template: "rectDuct", forceOpenEnds: true },
           { id: "duct-rect-with-takeoff", label: "Воздуховод прямоугольный с врезкой параметрический", template: "rectDuctTakeoffParametric", forceOpenEnds: true, note: "Врезка может быть круглой или прямоугольной; отверстие вычитается из площади воздуховода." },
           { id: "duct-rect-skew", label: "Воздуховод прямоугольный со скосом", template: "rectSkewDuct", forceOpenEnds: true, note: "Считается точная боковая поверхность по триангуляции сетки, торцы открыты." }
@@ -659,9 +766,8 @@
         items: [
           { id: "round-elbow", label: "Отвод круглый", template: "roundElbow" },
           { id: "round-skew-elbow", label: "Отвод круглый скошенный", template: "roundSkewElbow" },
-          { id: "rect-transition-elbow", label: "Отвод переход прямоугольный", template: "rectTransitionElbow" },
           { id: "rect-elbow", label: "Отвод прямоугольный", template: "rectElbow" },
-          { id: "rect-skew-elbow", label: "Отвод прямоугольный скошенный", template: "rectElbow", note: "Скошенный отвод считается как прямоугольный отвод по осевой длине." }
+          { id: "rect-skew-elbow", label: "Отвод прямоугольный скошенный", template: "rectSkewElbow", note: "Геометрия строится по R, H, L, углу изгиба и углу косого среза; площадь считается по триангуляции." }
         ]
       },
       {
@@ -669,20 +775,15 @@
         items: [
           { id: "round-transition", label: "Переход круглый", template: "roundReducer" },
           { id: "round-eccentric-transition", label: "Переход круглый односторонний", template: "roundEccentricReducer" },
-          { id: "rect-transition-type-1", label: "Переход прямоугольный (тип 1)", template: "rectOffsetReducer", note: "Тип задается смещением второго сечения по X/Y." },
-          { id: "rect-transition-type-2", label: "Переход прямоугольный (тип 2)", template: "rectOffsetReducer", note: "Тип задается смещением второго сечения по X/Y." },
-          { id: "rect-transition-type-3", label: "Переход прямоугольный (тип 3)", template: "rectOffsetReducer", note: "Тип задается смещением второго сечения по X/Y." },
-          { id: "rect-transition-type-4", label: "Переход прямоугольный (тип 4)", template: "rectOffsetReducer", note: "Тип задается смещением второго сечения по X/Y." },
-          { id: "rect-to-round-transition-type-1", label: "Переход прямоугольный на круглый (тип 1)", template: "roundRectOffset", note: "Тип задается смещением круглого сечения по X/Y." },
-          { id: "rect-to-round-transition-type-2", label: "Переход прямоугольный на круглый (тип 2)", template: "roundRectOffset", note: "Тип задается смещением круглого сечения по X/Y." },
-          { id: "rect-to-round-transition-type-3", label: "Переход прямоугольный на круглый (тип 3)", template: "roundRectOffset", note: "Тип задается смещением круглого сечения по X/Y." },
-          { id: "rect-to-round-transition-type-4", label: "Переход прямоугольный на круглый (тип 4)", template: "roundRectOffset", note: "Тип задается смещением круглого сечения по X/Y." },
+          { id: "rect-transition-types", label: "Переход прямоугольный тип 1-4", template: "rectReducerTypes", note: "Тип выбирает выравнивание выходного сечения: верх-лево, верх-центр, верх-право или центр." },
+          { id: "rect-to-round-transition-types", label: "Переход прямоугольный на круглый тип 1-4", template: "rectToRoundTypes", note: "Тип выбирает выравнивание круглого выхода: верх-лево, верх-центр, верх-право или центр." },
           { id: "rect-to-round-offset-transition", label: "Переход прямоугольный на круглый смещенный", template: "roundRectOffset", note: "Смещение круглого сечения задается от пересечения центров осей в любую сторону." },
           { id: "rect-offset-transition", label: "Переход прямоугольный смещенный", template: "rectOffsetReducer", note: "Смещение второго сечения задается от пересечения центров осей в любую сторону." }
         ]
       },
       {
         label: "Сендвич-изделия",
+        hidden: true,
         items: [
           { id: "sandwich-round-duct", label: "Сендвич-воздуховод круглый", template: "sandwichRoundDuct", note: "Считается наружная и внутренняя поверхность." },
           { id: "sandwich-rect-duct", label: "Сендвич-воздуховод прямоугольный", template: "sandwichRectDuct", note: "Считается наружная и внутренняя поверхность." },
@@ -694,13 +795,12 @@
       {
         label: "Тройники и крестовины",
         items: [
-          { id: "round-cross", label: "Крестовина круглая", template: "roundTee", note: "Для крестовины задайте количество ответвлений 2." },
-          { id: "round-tee", label: "Тройник круглый", template: "roundTee" },
-          { id: "round-oblique-tee", label: "Тройник круглый косой", template: "roundTee", note: "Косой тройник задается углом ответвления." },
-          { id: "round-tee-rect-center", label: "Тройник круглый с прямоугольным центральным сечением", template: "rectTee", note: "Смешанное сечение считается через прямоугольную магистраль с ответвлением." },
-          { id: "round-transition-tee", label: "Тройник переход круглый", template: "roundTee", note: "Переходность задается разными диаметрами магистрали и ответвления." },
-          { id: "rect-tee", label: "Тройник прямоугольный", template: "rectTee" },
-          { id: "round-pants-tee", label: "Тройник-штаны круглый", template: "roundTee", note: "Для штанов задайте количество ответвлений 2 и нужный угол." }
+          { id: "round-cross", label: "Крестовина круглая", template: "roundCross", note: "Магистраль D с верхней D1 и нижней D2 врезками." },
+          { id: "round-tee", label: "Тройник круглый", template: "roundSimpleTee" },
+          { id: "round-oblique-tee", label: "Тройник круглый косой", template: "roundObliqueTee" },
+          { id: "round-tee-rect-center", label: "Тройник круглый с прямоугольным центральным сечением", template: "roundRectCenterTee" },
+          { id: "round-transition-tee", label: "Тройник переход круглый", template: "roundTransitionTee" },
+          { id: "rect-tee", label: "Тройник прямоугольный", template: "rectTee" }
         ]
       },
       {
@@ -752,19 +852,12 @@
       "round-inner-nipple": 47,
       "round-elbow": 50,
       "round-skew-elbow": 51,
-      "rect-transition-elbow": 52,
       "rect-elbow": 53,
       "rect-skew-elbow": 55,
       "round-transition": 56,
       "round-eccentric-transition": 57,
-      "rect-transition-type-1": 58,
-      "rect-transition-type-2": 59,
-      "rect-transition-type-3": 60,
-      "rect-transition-type-4": 61,
-      "rect-to-round-transition-type-1": 62,
-      "rect-to-round-transition-type-2": 63,
-      "rect-to-round-transition-type-3": 64,
-      "rect-to-round-transition-type-4": 65,
+      "rect-transition-types": 58,
+      "rect-to-round-transition-types": 62,
       "rect-to-round-offset-transition": 66,
       "rect-offset-transition": 67,
       "sandwich-round-duct": 68,
@@ -778,7 +871,6 @@
       "round-tee-rect-center": 76,
       "round-transition-tee": 77,
       "rect-tee": 78,
-      "round-pants-tee": 79,
       "round-offset": 81,
       "rect-offset": 82
     };
